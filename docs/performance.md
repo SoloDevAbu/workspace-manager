@@ -1,0 +1,11 @@
+# Performance baseline
+
+Phase 0, Debian 13 x64 cloud, Node 24.22.3 and Rust 1.100.1. The production Vite output measured **72,609 bytes** for individually gzipped JS and CSS combined. Run `pnpm build && pnpm budget`. Missing or empty assets and totals above 85,000 bytes fail.
+
+On Windows x64 and macOS ARM64, run `python scripts/smoke.py` with the embedded debug build described in [testing](testing.md). Record OS, hardware and build mode. Compare at least five runs on identical hardware using the median and report the first cold run separately. The timer starts before process creation and includes WebView initialization, migration, navigation and exit. It is an upper bound on startup, not time to first paint.
+
+A second launch settles for five seconds before a three-second idle CPU sample and a resident memory snapshot. These measure the host process only. WebView helper and GPU memory need separate OS profiling before making end-user resource claims. CI uses initial gross regression limits of 20 seconds, 300 MiB RSS and 25% of one CPU core. Treat these as failure guards, not performance goals. Establish target-specific release baselines on real hardware before tightening. Avoid timers, network calls and polling during normal idle use.
+
+## Cloud reproduction
+
+With the embedded build and psutil available, source scripts/linux-env.sh, export XDG_DATA_HOME=/workspace/.wm-bench/data and XDG_CACHE_HOME=/workspace/.wm-bench/cache, then run `xvfb-run -a python3 scripts/smoke.py`. The cloud runner uses a 75-second guard and 30-second settling time because PRoot translates WebKit helper paths and Xvfb supplies a software display. Two successful interaction timings were 19.794 and 19.891 seconds. The initial host process lookup failed under PRoot and was changed to select the child by process name.

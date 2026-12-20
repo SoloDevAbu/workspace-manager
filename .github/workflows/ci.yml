@@ -1,0 +1,167 @@
+name: Validate
+on:
+  pull_request:
+    branches: [main]
+    paths-ignore: ['docs/**', '*.md']
+  push:
+    branches: [main]
+    paths-ignore: ['docs/**', '*.md']
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: validate-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    outputs:
+      tree: ${{ steps.plan.outputs.tree }}
+      needed: ${{ steps.plan.outputs.needed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: plan
+        name: Reuse only a successful PR run for this exact tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tree=$(git rev-parse 'HEAD^{tree}')
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+          needed=true
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=validated-$tree" --jq '.artifacts[] | select(.expired == false) | .workflow_run.id' || true)
+            for id in $runs; do
+              if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" --jq '[.event,.conclusion,.path]|join(" ")' | grep -Fxq 'pull_request success .github/workflows/ci.yml'; then
+                needed=false
+                break
+              fi
+            done
+          fi
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v4
+        if: steps.plan.outputs.needed == 'true'
+        with:
+          node-version: 24
+      - run: npm install --global "$(node -p "require('./package.json').packageManager")"
+        if: steps.plan.outputs.needed == 'true'
+      - name: Prepare store
+        if: steps.plan.outputs.needed == 'true'
+        run: echo "STORE=$(pnpm store path)" >> "$GITHUB_ENV"
+      - uses: actions/cache@v4
+        if: steps.plan.outputs.needed == 'true'
+        with:
+          path: ${{ env.STORE }}
+          key: pnpm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - if: steps.plan.outputs.needed == 'true'
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm lint
+          pnpm format
+          pnpm test
+          pnpm build
+          pnpm budget
+          pnpm exec playwright install --with-deps --only-shell chromium
+          pnpm e2e
+      - uses: actions/upload-artifact@v4
+        if: steps.plan.outputs.needed == 'true'
+        with:
+          name: web
+          path: dist
+          retention-days: 1
+          if-no-files-found: error
+    # The tree marker is written after both native jobs pass.
+  desktop:
+    needs: web
+    if: needs.web.outputs.needed == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            format: nsis
+            ext: exe
+            host: x86_64-pc-windows-msvc
+          - os: macos-15
+            format: dmg
+            ext: dmg
+            host: aarch64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: web
+          path: dist
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install psutil==7.2.2
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Native validation
+        working-directory: src-tauri
+        run: |
+          rustc -vV | grep -F 'host: ${{ matrix.host }}'
+          cargo fmt --check
+          cargo clippy --locked --all-targets --features tauri/custom-protocol -- -D warnings
+          cargo test --locked --features tauri/custom-protocol
+          cargo build --locked --features tauri/custom-protocol
+      - run: python scripts/smoke.py
+      - name: Bundle the tested debug binary with the locked CLI version
+        run: |
+          version=$(node -p "require('./package.json').devDependencies['@tauri-apps/cli']")
+          npm exec --yes --package="@tauri-apps/cli@$version" -- tauri bundle --debug --bundles ${{ matrix.format }} --ci
+          mkdir payload
+          cp src-tauri/target/debug/bundle/${{ matrix.format }}/*.${{ matrix.ext }} payload/
+      - uses: actions/upload-artifact@v4
+        id: installer
+        with:
+          name: debug-${{ matrix.format }}
+          path: payload/
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/download-artifact@v4
+        with:
+          name: debug-${{ matrix.format }}
+          path: downloaded
+      - run: cmp payload/*.${{ matrix.ext }} downloaded/*.${{ matrix.ext }}
+      - if: runner.os == 'macOS'
+        run: |
+          hdiutil verify downloaded/*.dmg
+          hdiutil attach -readonly -nobrowse -mountpoint "$RUNNER_TEMP/image" downloaded/*.dmg
+          trap 'hdiutil detach "$RUNNER_TEMP/image"' EXIT
+          lipo "$RUNNER_TEMP/image/"*.app/Contents/MacOS/workspace-manager -verify_arch arm64
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP 'Installed'
+          $file = Get-Item downloaded/*.exe
+          $proc = Start-Process -FilePath $file.FullName -ArgumentList "/S /D=$dest" -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw 'NSIS installation failed' }
+          if ((Get-FileHash "$dest/workspace-manager.exe").Hash -ne (Get-FileHash "src-tauri/target/debug/workspace-manager.exe").Hash) { throw 'Installed binary mismatch' }
+  validated:
+    needs: [web, desktop]
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "$GITHUB_SHA" > revision
+      - uses: actions/upload-artifact@v4
+        with:
+          name: validated-${{ needs.web.outputs.tree }}
+          path: revision
+          retention-days: 7
