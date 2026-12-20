@@ -8,4 +8,15 @@ A second launch settles for five seconds before a three-second idle CPU sample a
 
 ## Cloud reproduction
 
-With the embedded build and psutil available, source scripts/linux-env.sh, export XDG_DATA_HOME=/workspace/.wm-bench/data and XDG_CACHE_HOME=/workspace/.wm-bench/cache, then run `xvfb-run -a python3 scripts/smoke.py`. The cloud runner uses a 75-second guard and 30-second settling time because PRoot translates WebKit helper paths and Xvfb supplies a software display. Two successful interaction timings were 19.794 and 19.891 seconds. The initial host process lookup failed under PRoot and was changed to select the child by process name.
+Run `bash scripts/cloud-smoke.sh` against the embedded debug binary on the prepared cloud machine. This uses Xvfb, a session bus, a read-only WebKit overlay and psutil 7.2.2. Five consecutive checks passed.
+
+| Sample | Launch through exit (s) | Idle host RSS (MiB) | CPU (%) |
+| --- | ---: | ---: | ---: |
+| First | 1.179 | 114.2 | 0.0 |
+| 2 | 1.125 | 114.3 | 0.0 |
+| 3 | 0.940 | 114.2 | 0.0 |
+| 4 | 0.960 | 114.5 | 0.3 |
+| 5 | 0.974 | 113.8 | 0.0 |
+| Median | 0.974 | 114.2 | 0.0 |
+
+These are local Linux debug observations with a previously initialized database. They exclude display setup and do not predict Windows or Mac performance. A rounded zero CPU sample does not imply zero background work.

@@ -14,7 +14,7 @@ The dev command starts Vite on 127.0.0.1 port 1420. Stop any independent Vite in
 
 ## Codex Cloud
 
-From /workspace/workspace-manager on the Debian 13 x64 image with Node, pnpm, Chromium and build tools, run `bash scripts/cloud-setup.sh` on initial setup or dependency changes. It uses apt's signed package indexes and locally extracted development libraries without modifying system packages. Use a single setup process. Run `source scripts/linux-env.sh` in each Rust shell. The snapshot retains caches. No process needs to stay running.
+From /workspace/workspace-manager on the Debian 13 x64 image with Node, pnpm, Chromium, Python with psutil 7.2.2 and build tools, run `bash scripts/cloud-setup.sh` on initial setup or dependency changes. It uses apt's signed package indexes and locally extracted development libraries without modifying system packages. Use a single setup process. Run `source scripts/linux-env.sh` in each Rust shell. The snapshot retains caches. No process needs to stay running.
 
 For a Linux embedded WebView smoke check after a current `pnpm build`, run
 
@@ -23,4 +23,4 @@ pnpm tauri build --debug --no-bundle --config scripts/prebuilt.json --ci -- --lo
 bash scripts/cloud-smoke.sh
 ```
 
-The helper uses Xvfb and maps Debian WebKit's fixed helper directory using PRoot. Expect WORKSPACE_SMOKE_OK. Linux is a development check only. Use the native CI jobs for both supported platforms.
+The helper uses Xvfb, D-Bus and a read-only Bubblewrap overlay for Debian WebKit helpers. It requires user namespace support and permission to create a private mount namespace outside the restricted command sandbox. Expect WORKSPACE_SMOKE_OK. Linux is a development check only. Use the native CI jobs for both supported platforms.
