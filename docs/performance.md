@@ -20,3 +20,14 @@ Run `bash scripts/cloud-smoke.sh` against the embedded debug binary on the prepa
 | Median | 0.974 | 114.2 | 0.0 |
 
 These are local Linux debug observations with a previously initialized database. They exclude display setup and do not predict Windows or Mac performance. A rounded zero CPU sample does not imply zero background work.
+
+## Target runner observations
+
+[Run 50665767550](https://github.com/SoloDevAbu/workspace-manager/actions/runs/50665767550) produced these single debug samples before packaging. The Windows installer comparison subsequently failed because it did not account for Tauri's NSIS marker substitution. Both native smoke tests passed.
+
+| Runner | Launch through exit (s) | Idle host RSS (MiB) | CPU (%) |
+| --- | ---: | ---: | ---: |
+| Windows x64 | 6.437 | 34.5 | 0.0 |
+| macOS ARM64 | 2.795 | 78.1 | 1.1 |
+
+Hosted runner variability and WebView processes outside host accounting limit comparisons. These are initial observations, not release targets.

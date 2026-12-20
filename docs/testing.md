@@ -15,7 +15,7 @@ Run focused checks from the repository root, reusing a current dist directory fo
 
 With a current frontend build, run `cargo build --locked --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol` to embed it. Install psutil 7.2.2 in a Python environment and run `python scripts/smoke.py`. The debug-only smoke path requires successful native IPC, SQLite startup and a DOM click inside the actual WebView that displays Settings. A missing marker, crash, timeout or exceeded budget fails the check. This doesn't simulate physical input or test OS accessibility. For cloud setup see [development](development.md).
 
-Run `pnpm tauri bundle --debug --bundles nsis --ci` on Windows or substitute dmg on macOS. CI compares the downloaded artifact byte for byte with its input, then silently installs NSIS and compares the executable and launches the installed WebView, or verifies and mounts the DMG and checks ARM64. A hosted Mac does not establish physical M1 behavior. Check hardware, OS prompts and signing before distribution.
+Run `pnpm tauri bundle --debug --bundles nsis --ci` on Windows or substitute dmg on macOS. CI compares the downloaded artifact byte for byte with its input, then silently installs NSIS and compares the executable byte for byte after applying only Tauri’s expected UNK to NSS bundle marker substitution and launches the installed WebView, or verifies and mounts the DMG and checks ARM64. A hosted Mac does not establish physical M1 behavior. Check hardware, OS prompts and signing before distribution.
 
 ## CI policy
 
