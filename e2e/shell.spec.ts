@@ -12,7 +12,7 @@ for (const width of [400, 1040]) {
         name.toLowerCase(),
       );
     }
-    await page.getByRole("button", { name: "Workspaces" }).click();
+    await page.getByRole("button", { name: "All Workspaces" }).click();
     await expect(page.getByText("No workspaces yet")).toBeVisible();
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),

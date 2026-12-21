@@ -1,9 +1,12 @@
 use rusqlite::{Connection, Result, TransactionBehavior};
 use std::path::Path;
 
-const MIGRATIONS: &[&str] = &[include_str!("../migrations/001.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/001.sql"),
+    include_str!("../migrations/002.sql"),
+];
 
-pub fn initialize(path: &Path) -> Result<()> {
+pub fn initialize(path: &Path) -> Result<Connection> {
     let mut db = Connection::open(path)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let current: usize = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -16,7 +19,8 @@ pub fn initialize(path: &Path) -> Result<()> {
     if !pending.is_empty() {
         tx.pragma_update(None, "user_version", MIGRATIONS.len())?;
     }
-    tx.commit()
+    tx.commit()?;
+    Ok(db)
 }
 
 #[cfg(test)]

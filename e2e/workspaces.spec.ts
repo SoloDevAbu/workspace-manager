@@ -1,0 +1,123 @@
+import { test, expect, type Page } from "@playwright/test";
+const create = async (page: Page, name: string) => {
+  await page.getByRole("button", { name: "Create workspace" }).first().click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name", { exact: true }).fill(name);
+  await dialog.getByRole("button", { name: "Create workspace" }).click();
+};
+test("offline browser lifecycle and saved preferences", async ({
+  page,
+  context,
+}) => {
+  await page.goto("/");
+  await page.getByText("No workspaces yet").waitFor();
+  await context.setOffline(true);
+  await create(page, "Research");
+  await create(page, " research ");
+  await expect(page.getByRole("alert")).toHaveText("Name already in use");
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name", { exact: true }).fill("Studio");
+  await dialog.getByLabel(/Description/).fill("Audio production");
+  await dialog.getByRole("button", { name: "Music" }).click();
+  await dialog.getByRole("button", { name: "Teal" }).click();
+  await dialog.getByRole("button", { name: "Create workspace" }).click();
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await button("Studio").click();
+  await expect(dialog).toContainText("Audio production");
+  await page.keyboard.press("Escape");
+  await button("Actions for Studio").click();
+  await button("Edit").click();
+  await expect(dialog.getByRole("button", { name: "Teal" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await dialog.getByLabel("Name", { exact: true }).fill("Music");
+  await button("Save changes").click();
+  await button("Music").click({ button: "right" });
+  await button("Duplicate").click();
+  await button("Favorite Music").click();
+  await button("Favorites").click();
+  await expect(page.getByRole("article")).toHaveCount(1);
+  await button("Favorite Music").click();
+  await expect(page.getByText("No favorites yet")).toBeVisible();
+  await button("All Workspaces").click();
+  await page.getByRole("searchbox").fill("audio");
+  await expect(page.getByRole("article")).toHaveCount(2);
+  await page.getByRole("searchbox").fill("xyz");
+  await button("Clear search").click();
+  await page.getByLabel("Sort by").selectOption("Name");
+  await expect(page.getByRole("article").first()).toContainText("Music");
+  await button("List").click();
+  await button("Actions for Music").click();
+  await button("Delete").click();
+  await button("Cancel").click();
+  await button("Actions for Music").click();
+  await button("Delete").click();
+  await dialog.getByRole("button", { name: "Delete" }).click();
+  await expect(button("Music (copy)")).toBeVisible();
+  await button("Settings").click();
+  await button("Dark").click();
+  await context.setOffline(false);
+  await page.reload();
+  await expect(page.locator("html")).toHaveCSS("color-scheme", "dark");
+  await expect(button("List")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByLabel("Sort by")).toHaveValue("Name");
+  await expect(page.getByRole("article")).toHaveCount(2);
+  await expect(button("Music")).toHaveCount(0);
+});
+
+test("keyboard and narrow layouts", async ({ page }) => {
+  await page.setViewportSize({ width: 400, height: 540 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Create workspace" }).first().focus();
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name", { exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("alert")).toBeVisible();
+  await page.keyboard.type("Keyboard");
+  await page.keyboard.press("Enter");
+  const more = page.getByLabel("Actions for Keyboard");
+  await more.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Details" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(more).toBeFocused();
+  await expect(page.getByRole("article")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    400,
+  );
+});
+
+test("large library renders bounded pages and searches all records", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const items = Array.from({ length: 1000 }, (_, i) => ({
+      id: String(i),
+      name: "Project " + i,
+      description: "",
+      color: "Blue",
+      icon: "Folder",
+      favorite: false,
+      created: i,
+      modified: i,
+    }));
+    localStorage.setItem(
+      "workspace-preview-v1",
+      JSON.stringify({
+        items,
+        prefs: { theme: "Light", view: "Grid", sort: "Name" },
+      }),
+    );
+  });
+  await page.goto("/");
+  await expect(page.getByRole("article")).toHaveCount(48);
+  await page.getByText(/Show more/).click();
+  await expect(page.getByRole("article")).toHaveCount(96);
+  await page.getByRole("searchbox").fill("Project 999");
+  await expect(page.getByRole("article")).toHaveCount(1);
+  await expect(page.getByRole("article")).toContainText("Project 999");
+});
