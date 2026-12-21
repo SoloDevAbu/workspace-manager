@@ -1,0 +1,9 @@
+export CARGO_HOME=/workspace/cargo
+root=/workspace/deps/root/usr
+lib=$root/lib/x86_64-linux-gnu
+export PATH="$HOME/.cargo/bin:$root/bin:$PATH"
+export PKG_CONFIG_PATH="$lib/pkgconfig:$root/share/pkgconfig"
+export LD_LIBRARY_PATH="$lib:$root/lib"
+export LIBRARY_PATH="$LD_LIBRARY_PATH"
+export XDG_DATA_DIRS="$root/share:/usr/local/share:/usr/share"
+export WEBKIT_DISABLE_DMABUF_RENDERER=1 # Xvfb has no hardware display buffer.

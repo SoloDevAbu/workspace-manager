@@ -1,0 +1,22 @@
+[package]
+name = "workspace-manager"
+version = "0.1.0"
+edition = "2021"
+
+[features]
+default = ["desktop"]
+desktop = ["dep:tauri", "dep:tauri-build"]
+
+[[bin]]
+name = "workspace-manager"
+required-features = ["desktop"]
+
+[dependencies]
+rusqlite = { version = "0.37", features = ["bundled"] }
+tauri = { version = "2", optional = true , features = [] }
+
+[build-dependencies]
+tauri-build = { version = "2", optional = true , features = [] }
+
+[dev-dependencies]
+tempfile = "3"
