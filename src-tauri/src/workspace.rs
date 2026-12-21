@@ -1,0 +1,249 @@
+use rusqlite::{params, Connection, Row};
+use serde::{Deserialize, Serialize};
+use std::time::{SystemTime, UNIX_EPOCH};
+use uuid::Uuid;
+
+pub type Result<T> = std::result::Result<T, &'static str>;
+const STORAGE: &str = "Storage unavailable";
+const INVALID: &str = "Invalid workspace";
+const TAKEN: &str = "Name already in use";
+const MISSING: &str = "Workspace no longer exists";
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Draft {
+    pub name: String,
+    pub description: String,
+    pub icon: String,
+    pub color: String,
+    pub favorite: bool,
+}
+
+impl Draft {
+    fn validate(mut self) -> Result<Self> {
+        self.name = self.name.trim().into();
+        self.description = self.description.trim().into();
+        if self.name.is_empty()
+            || self.name.chars().count() > 80
+            || self.name.chars().any(char::is_control)
+            || self.description.chars().count() > 500
+            || self
+                .description
+                .chars()
+                .any(|c| c.is_control() && c != '\n')
+            || !matches!(
+                self.icon.as_str(),
+                "Folder" | "Code" | "Book" | "Music" | "Briefcase" | "Palette"
+            )
+            || !matches!(
+                self.color.as_str(),
+                "Violet" | "Blue" | "Teal" | "Amber" | "Rose" | "Slate"
+            )
+        {
+            return Err(INVALID);
+        }
+        Ok(self)
+    }
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct Workspace {
+    pub id: Uuid,
+    #[serde(flatten)]
+    pub data: Draft,
+    pub created: i64,
+    pub modified: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Change {
+    Create { data: Draft },
+    Edit { id: Uuid, data: Draft },
+    Duplicate { id: Uuid },
+    Favorite { id: Uuid, value: bool },
+    Delete { id: Uuid },
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Preferences {
+    pub theme: String,
+    pub view: String,
+    pub sort: String,
+}
+
+impl Preferences {
+    fn valid(&self) -> bool {
+        matches!(self.theme.as_str(), "System" | "Light" | "Dark")
+            && matches!(self.view.as_str(), "Grid" | "List")
+            && matches!(self.sort.as_str(), "Name" | "Created" | "Modified")
+    }
+    pub fn save(&self, db: &mut Connection) -> Result<()> {
+        if !self.valid() {
+            return Err("Invalid preferences");
+        }
+        let tx = db.transaction().map_err(|_| STORAGE)?;
+        for (key, value) in [
+            ("theme", &self.theme),
+            ("view", &self.view),
+            ("sort", &self.sort),
+        ] {
+            tx.execute("INSERT INTO preferences(key,value) VALUES (?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",params![key,value]).map_err(|_|STORAGE)?;
+        }
+        tx.commit().map_err(|_| STORAGE)
+    }
+}
+
+#[derive(Serialize)]
+pub struct Dashboard {
+    pub items: Vec<Workspace>,
+    pub prefs: Preferences,
+}
+
+fn read(row: &Row) -> rusqlite::Result<Workspace> {
+    let id: String = row.get(0)?;
+    Ok(Workspace {
+        id: id.parse().map_err(|_| rusqlite::Error::InvalidQuery)?,
+        data: Draft {
+            name: row.get(1)?,
+            description: row.get(2)?,
+            icon: row.get(3)?,
+            color: row.get(4)?,
+            favorite: row.get(5)?,
+        }
+        .validate()
+        .map_err(|_| rusqlite::Error::InvalidQuery)?,
+        created: row.get(6)?,
+        modified: row.get(7)?,
+    })
+}
+const SELECT: &str =
+    "SELECT id,name,description,icon,color,favorite,created,modified FROM workspaces";
+
+pub fn load(db: &Connection) -> Result<Dashboard> {
+    let mut prefs = Preferences {
+        theme: "System".into(),
+        view: "Grid".into(),
+        sort: "Modified".into(),
+    };
+    let mut statement = db
+        .prepare("SELECT key,value FROM preferences WHERE key IN ('theme','view','sort')")
+        .map_err(|_| STORAGE)?;
+    let mut rows = statement.query([]).map_err(|_| STORAGE)?;
+    while let Some(row) = rows.next().map_err(|_| STORAGE)? {
+        let key: String = row.get(0).map_err(|_| STORAGE)?;
+        let value: String = row.get(1).map_err(|_| STORAGE)?;
+        match key.as_str() {
+            "theme" => {
+                prefs.theme = match value.as_str() {
+                    "light" => "Light".into(),
+                    "dark" => "Dark".into(),
+                    _ => value,
+                }
+            }
+            "view" => prefs.view = value,
+            _ => prefs.sort = value,
+        }
+    }
+    if !prefs.valid() {
+        return Err("Invalid preferences");
+    }
+    let mut statement = db.prepare(SELECT).map_err(|_| STORAGE)?;
+    let items = statement
+        .query_map([], read)
+        .map_err(|_| STORAGE)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|_| STORAGE)?;
+    Ok(Dashboard { items, prefs })
+}
+
+pub fn apply(db: &mut Connection, change: Change) -> Result<Option<Workspace>> {
+    use Change::*;
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|_| STORAGE)?;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| STORAGE)?
+        .as_millis() as i64;
+    let existing = |id: Uuid| {
+        tx.query_row(&format!("{SELECT} WHERE id=?1"), [id.to_string()], read)
+            .map_err(|e| {
+                if matches!(e, rusqlite::Error::QueryReturnedNoRows) {
+                    MISSING
+                } else {
+                    STORAGE
+                }
+            })
+    };
+    let taken = |name: &str, id: Uuid| {
+        tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM workspaces WHERE name_key=? AND id<>?)",
+            params![name.to_lowercase(), id.to_string()],
+            |r| r.get::<_, bool>(0),
+        )
+        .map_err(|_| STORAGE)
+    };
+    let new = |data| Workspace {
+        id: Uuid::new_v4(),
+        data,
+        created: now,
+        modified: now,
+    };
+    let mut item = match change {
+        Delete { id } => {
+            if tx
+                .execute("DELETE FROM workspaces WHERE id=?", [id.to_string()])
+                .map_err(|_| STORAGE)?
+                == 0
+            {
+                return Err(MISSING);
+            }
+            tx.commit().map_err(|_| STORAGE)?;
+            return Ok(None);
+        }
+        Create { data } => new(data.validate()?),
+        Duplicate { id } => {
+            let source = existing(id)?.data;
+            let mut copy = new(source.clone());
+            for index in 1.. {
+                let suffix = if index == 1 {
+                    " (copy)".to_owned()
+                } else {
+                    format!(" (copy {index})")
+                };
+                copy.data.name = source
+                    .name
+                    .chars()
+                    .take(80 - suffix.len())
+                    .collect::<String>()
+                    + &suffix;
+                if !taken(&copy.data.name, copy.id)? {
+                    break;
+                }
+            }
+            copy
+        }
+        Edit { id, data } => Workspace {
+            data: data.validate()?,
+            ..existing(id)?
+        },
+        Favorite { id, value } => {
+            let mut item = existing(id)?;
+            item.data.favorite = value;
+            item
+        }
+    };
+    if taken(&item.data.name, item.id)? {
+        return Err(TAKEN);
+    }
+    item.modified = now.max(item.modified);
+    let d = &item.data;
+    tx.execute("INSERT INTO workspaces(id,name,name_key,description,icon,color,favorite,created,modified)
+ VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,name_key=excluded.name_key,
+ description=excluded.description,icon=excluded.icon,color=excluded.color,favorite=excluded.favorite,modified=excluded.modified",
+ params![item.id.to_string(),d.name,d.name.to_lowercase(),d.description,d.icon,d.color,d.favorite,item.created,item.modified]).map_err(|_|STORAGE)?;
+    tx.commit().map_err(|_| STORAGE)?;
+    Ok(Some(item))
+}

@@ -31,3 +31,18 @@ These are local Linux debug observations with a previously initialized database.
 | macOS ARM64 | 2.795 | 78.1 | 1.1 |
 
 Hosted runner variability and WebView processes outside host accounting limit comparisons. These are initial observations, not release targets.
+
+## Phase 1 workspace checks
+
+The production bundle measured **78,935 compressed bytes** on Node 24.22.3. This adds 6,326 bytes over Phase 0 and leaves 6,065 bytes within the unchanged budget. No frontend dependencies were added.
+
+From the project root run `pnpm exec vitest run src/model.test.tsx --reporter=verbose --silent=false` and `cargo test --locked --manifest-path src-tauri/Cargo.toml --no-default-features --test workspaces scale -- --nocapture`. The regular CI suites include both checks.
+
+| Records | SQLite load | 50 duplicate, favorite and delete cycles | 100 search and filter pairs |
+| ---: | ---: | ---: | ---: |
+| 100 | 0.41 ms | 11.04 ms | 15.69 ms |
+| 1,000 | 4.20 ms | 12.48 ms | 51.72 ms |
+
+Single local debug measurements. Rust loads from in-memory SQLite and uses real transactions, excluding filesystem sync, IPC and rendering. Each JS pair searches by substring with newest modification first, then filters favorites and sorts naturally by name. Measurements include assertions. Gross failure guards are 2 s for loading, 5 s for the operation batch and 2 s for the JS batch. A Playwright test separately checks rendering in batches of 48 and finding the last record.
+
+The native smoke timer now includes an isolated first migration, workspace mutations and preference writes before Settings navigation. A subsequent untimed process reopens the database to check identity and persisted settings. Idle sampling and Phase 0 thresholds are unchanged. Use the PR check notices for target observations.

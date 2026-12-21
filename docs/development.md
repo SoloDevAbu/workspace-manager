@@ -24,3 +24,9 @@ bash scripts/cloud-smoke.sh
 ```
 
 The helper uses Xvfb, D-Bus and a read-only Bubblewrap overlay for Debian WebKit helpers. It requires user namespace support and permission to create a private mount namespace outside the restricted command sandbox. Expect WORKSPACE_SMOKE_OK. Linux is a development check only. Use the native CI jobs for both supported platforms.
+
+## Phase 1 storage
+
+Native startup applies migration 002 to local.sqlite in the app-local data directory for com.solodevabu.workspacemanager. Close the app before backing up this file. Keep a pre-upgrade copy if you need to run an older build. Downgrades are rejected.
+
+Browser preview data is stored under workspace-preview-v1 in localStorage for the current origin. Clearing that key affects preview records only. Use the checked-in smoke scripts for native testing. They provide an isolated WM_SMOKE_DIR for debug --smoke launches. Normal runs need no environment variables.

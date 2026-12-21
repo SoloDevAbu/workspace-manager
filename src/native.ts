@@ -1,21 +1,116 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import {
+  blank,
+  defaults,
+  update,
+  validate,
+  type Change,
+  type Dashboard,
+  type Preferences,
+  type Workspace,
+} from "./model";
 
-export async function health() {
-  if (!isTauri()) return "Browser preview";
-  const [platform, smoke] = await invoke<[string, boolean]>("health");
-  if (smoke) {
-    requestAnimationFrame(() => {
-      document.querySelector<HTMLButtonElement>("#settings")?.click();
-      requestAnimationFrame(() => {
-        if (
-          document.querySelector("h1")?.textContent === "Settings" &&
-          document
-            .querySelector("[role=status]")
-            ?.textContent?.includes("Ready")
-        )
-          void invoke("smoke_complete");
-      });
-    });
+const key = "workspace-preview-v1";
+function preview(): Dashboard {
+  const stored = localStorage.getItem(key);
+  return stored ? JSON.parse(stored) : { items: [], prefs: defaults };
+}
+function persist(snapshot: Dashboard) {
+  localStorage.setItem(key, JSON.stringify(snapshot));
+}
+export async function changeWorkspace(
+  change: Change,
+): Promise<Workspace | null> {
+  if (isTauri()) return invoke("change_workspace", { change });
+  const state = preview();
+  const now = Date.now();
+  const source =
+    change.kind === "create"
+      ? undefined
+      : state.items.find((w) => w.id === change.id);
+  if (!source && change.kind !== "create") throw Error();
+  let item: Workspace | null = null;
+  if (change.kind === "create" || change.kind === "edit") {
+    const error = validate(change.data, state.items, source?.id);
+    if (error) throw Error(error);
+    item = {
+      ...change.data,
+      name: change.data.name.trim(),
+      description: change.data.description.trim(),
+      id: source?.id ?? crypto.randomUUID(),
+      created: source?.created ?? now,
+      modified: now,
+    };
+  } else if (source && change.kind === "favorite")
+    item = { ...source, favorite: change.value, modified: now };
+  else if (source && change.kind === "duplicate") {
+    let i = 1,
+      name: string;
+    do {
+      const suffix = i === 1 ? " (copy)" : " (copy " + i + ")";
+      name = [...source.name].slice(0, 80 - suffix.length).join("") + suffix;
+      i++;
+    } while (
+      state.items.some((w) => w.name.toLowerCase() === name.toLowerCase())
+    );
+    item = {
+      ...source,
+      name,
+      id: crypto.randomUUID(),
+      created: now,
+      modified: now,
+    };
   }
-  return "Ready · " + platform;
+  persist({ ...state, items: update(state.items, change, item) });
+  return item;
+}
+export async function savePreferences(prefs: Preferences) {
+  if (isTauri()) return invoke<void>("save_preferences", { prefs });
+  persist({ ...preview(), prefs });
+}
+export async function health() {
+  if (!isTauri())
+    return { ...preview(), status: "Browser preview", smoke: false };
+  const [platform, smoke, state] =
+    await invoke<[string, boolean, Dashboard]>("health");
+  return { ...state, status: "Ready · " + platform, smoke };
+}
+
+// Only requested by the debug executable in an isolated temporary directory.
+export async function smoke(state: Dashboard) {
+  const first = state.items[0];
+  if (!first) {
+    const a = await changeWorkspace({
+      kind: "create",
+      data: { ...blank, name: "Smoke" },
+    });
+    if (!a) return;
+    const b = await changeWorkspace({ kind: "duplicate", id: a.id });
+    if (!b || a.id === b.id) return;
+    await changeWorkspace({ kind: "delete", id: b.id });
+    await changeWorkspace({
+      kind: "edit",
+      id: a.id,
+      data: { ...blank, name: "Reopened", icon: "Music" },
+    });
+    await changeWorkspace({ kind: "favorite", id: a.id, value: true });
+    await savePreferences({ theme: "Dark", sort: "Name", view: "List" });
+  } else if (
+    state.items.length !== 1 ||
+    first.name !== "Reopened" ||
+    !first.favorite ||
+    first.icon !== "Music" ||
+    state.prefs.theme !== "Dark" ||
+    state.prefs.view !== "List" ||
+    state.prefs.sort !== "Name"
+  )
+    return;
+  document.querySelector<HTMLButtonElement>("#settings")?.click();
+  requestAnimationFrame(() => {
+    if (
+      document.querySelector("h1")?.textContent === "Settings" &&
+      document.querySelector("[role=status]")?.textContent?.includes("Ready")
+    )
+      void invoke("smoke_complete");
+  });
 }

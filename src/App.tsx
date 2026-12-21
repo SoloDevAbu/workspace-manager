@@ -1,74 +1,243 @@
-import { useEffect, useState } from "react";
+import { WorkspaceCard } from "./WorkspaceCard";
+import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import {
-  LayoutGrid,
-  Settings,
-  PanelsTopLeft,
-  Monitor,
-  Sun,
-  Moon,
   Layers3,
+  LayoutGrid,
+  Star,
+  Settings,
   HardDrive,
+  Plus,
+  Search,
+  List,
+  ArrowDownWideNarrow,
+  Folder,
+  Check,
 } from "lucide-react";
-import { health } from "./native";
+import {
+  select,
+  update,
+  sorts,
+  themes,
+  views,
+  type Change,
+  type Preferences,
+  type Workspace,
+} from "./model";
+import { health, savePreferences, changeWorkspace, smoke } from "./native";
+import { WorkspaceDialog, type Modal } from "./WorkspaceDialog";
 
-function Dashboard() {
-  return (
-    <>
-      <h1>Workspaces</h1>
-      <p>Your saved desktop layouts, all in one place.</p>
-      <section className="empty">
-        <div className="art" aria-hidden>
-          <PanelsTopLeft size={74} strokeWidth={1.25} />
-        </div>
-        <h2>No workspaces yet</h2>
-        <p>Saved apps, tabs and window layouts will appear here.</p>
-      </section>
-    </>
-  );
-}
-
-function Preferences() {
-  const [theme, setTheme] = useState(
-    document.documentElement.dataset.theme ?? "System",
-  );
-  return (
-    <>
-      <h1>Settings</h1>
-      <p>Personalize this session.</p>
-      <section className="options">
-        <h2>Appearance</h2>
-        <div>
-          {(
-            [
-              ["System", Monitor],
-              ["Light", Sun],
-              ["Dark", Moon],
-            ] as const
-          ).map(([name, Icon]) => (
+type State = Awaited<ReturnType<typeof health>>;
+export function App() {
+  const [state, set] = useState<State>();
+  const [failed, fail] = useState(false);
+  function start() {
+    health()
+      .then((data) => {
+        document.documentElement.dataset.theme = data.prefs.theme;
+        set(data);
+      })
+      .catch(() => fail(true));
+  }
+  useEffect(() => {
+    start();
+  }, []);
+  if (!state)
+    return (
+      <main className="center">
+        {failed ? (
+          <>
+            <p role="alert">Local storage unavailable</p>
             <button
-              key={name}
-              aria-pressed={theme === name}
               onClick={() => {
-                document.documentElement.dataset.theme = name;
-                setTheme(name);
+                fail(false);
+                start();
               }}
             >
-              <Icon />
-              {name}
+              Retry
             </button>
-          ))}
-        </div>
-      </section>
-    </>
-  );
+          </>
+        ) : (
+          <p role="status">Loading workspaces…</p>
+        )}
+      </main>
+    );
+  return <Shell initial={state} />;
 }
-
-export function App() {
-  const [settings, setSettings] = useState(false);
-  const [status, setStatus] = useState("Starting…");
+const labels = {
+  Name: "Name",
+  Created: "Date created",
+  Modified: "Last modified",
+};
+function Shell({ initial }: { initial: State }) {
+  const [items, setItems] = useState(initial.items);
+  const [prefs, setPrefs] = useState(initial.prefs);
+  const [page, go] = useState("All Workspaces");
+  const [query, search] = useState("");
+  const [limit, show] = useState(48);
+  const [modal, open] = useState<Modal>();
+  const [menu, popup] = useState<{ item: Workspace; x: number; y: number }>();
+  const [busy, lock] = useState(false);
+  const [error, warn] = useState("");
+  const [notice, tell] = useState("");
+  const menuRef = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  const favorites = page === "Favorites";
+  const settings = page === "Settings";
+  const results = useMemo(
+    () => select(items, query, favorites, prefs.sort),
+    [items, query, favorites, prefs.sort],
+  );
   useEffect(() => {
-    health().then(setStatus, () => setStatus("Local storage unavailable"));
+    if (initial.smoke) void smoke(initial);
+  }, [initial]);
+  useEffect(() => {
+    if (!notice) return;
+    const id = setTimeout(() => tell(""), 2200);
+    return () => clearTimeout(id);
+  }, [notice]);
+  useEffect(() => {
+    if (!menu) return;
+    menuRef.current?.querySelector("button")?.focus();
+    const close = () => popup(undefined);
+    function outside(e: Event) {
+      if (!menuRef.current?.contains(e.target as Node)) close();
+    }
+    function key(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        close();
+        trigger.current?.focus();
+      }
+    }
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("focusin", outside);
+    document.addEventListener("keydown", key);
+    window.addEventListener("resize", close);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("focusin", outside);
+      document.removeEventListener("keydown", key);
+      window.removeEventListener("resize", close);
+    };
+  }, [menu]);
+  const dialog = useCallback((value?: Modal) => {
+    warn("");
+    open(value);
   }, []);
+  function navigate(name: string) {
+    go(name);
+    search("");
+    show(48);
+    warn("");
+  }
+  const change = useCallback(
+    async (action: Change) => {
+      if (busy) return;
+      lock(true);
+      warn("");
+      try {
+        const item = await changeWorkspace(action);
+        setItems((current) => update(current, action, item));
+        open(undefined);
+        if (
+          action.kind === "create" ||
+          action.kind === "duplicate" ||
+          action.kind === "edit"
+        ) {
+          search("");
+          if (favorites && !item?.favorite) go("All Workspaces");
+        }
+        tell(
+          {
+            create: "Workspace created",
+            edit: "Changes saved",
+            duplicate: "Workspace duplicated",
+            delete: "Workspace deleted",
+            favorite:
+              action.kind === "favorite" && action.value
+                ? "Added to favorites"
+                : "Removed from favorites",
+          }[action.kind],
+        );
+      } catch (e) {
+        warn(
+          e === "Name already in use"
+            ? e
+            : "Could not save changes. Please try again.",
+        );
+      } finally {
+        lock(false);
+      }
+    },
+    [busy, favorites],
+  );
+  async function prefer(patch: Partial<Preferences>) {
+    if (busy) return;
+    const next = { ...prefs, ...patch };
+    if (
+      next.theme === prefs.theme &&
+      next.sort === prefs.sort &&
+      next.view === prefs.view
+    )
+      return;
+    lock(true);
+    warn("");
+    try {
+      await savePreferences(next);
+      setPrefs(next);
+      document.documentElement.dataset.theme = next.theme;
+    } catch {
+      warn("Could not save preferences. Please try again.");
+    } finally {
+      lock(false);
+    }
+  }
+  const more = useCallback((item: Workspace, x: number, y: number) => {
+    popup({
+      item,
+      x: Math.max(8, Math.min(x, innerWidth - 192)),
+      y: Math.max(8, Math.min(y, innerHeight - 226)),
+    });
+  }, []);
+  const create = (
+    <button className="primary" onClick={() => dialog({ mode: "Create" })}>
+      <Plus />
+      Create workspace
+    </button>
+  );
+  const sort = (
+    <label className="sort">
+      <ArrowDownWideNarrow />
+      <select
+        aria-label="Sort by"
+        value={prefs.sort}
+        onChange={(e) =>
+          prefer({ sort: e.target.value as Preferences["sort"] })
+        }
+      >
+        {sorts.map((v) => (
+          <option key={v} value={v}>
+            {labels[v]}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+  const toggle = (
+    <div className="switch">
+      {views.map((view, i) => (
+        <button
+          key={view}
+          aria-pressed={view === prefs.view}
+          aria-label={view}
+          title={view}
+          onClick={() => prefer({ view })}
+        >
+          {i ? <List /> : <LayoutGrid />}
+          {settings && view}
+        </button>
+      ))}
+    </div>
+  );
   return (
     <>
       <aside>
@@ -77,28 +246,169 @@ export function App() {
           Workspace Manager
         </header>
         <nav aria-label="Main">
-          <button
-            aria-current={!settings ? "page" : undefined}
-            onClick={() => setSettings(false)}
-          >
-            <LayoutGrid />
-            Workspaces
-          </button>
-          <button
-            id="settings"
-            aria-current={settings ? "page" : undefined}
-            onClick={() => setSettings(true)}
-          >
-            <Settings />
-            Settings
-          </button>
+          {(
+            [
+              ["All Workspaces", LayoutGrid],
+              ["Favorites", Star],
+              ["Settings", Settings],
+            ] as const
+          ).map(([name, Icon]) => (
+            <button
+              key={name}
+              id={name === "Settings" ? "settings" : undefined}
+              aria-current={page === name ? "page" : undefined}
+              onClick={() => navigate(name)}
+            >
+              <Icon />
+              {name}
+            </button>
+          ))}
         </nav>
         <small role="status">
           <HardDrive />
-          {status}
+          {initial.status}
         </small>
       </aside>
-      <main>{settings ? <Preferences /> : <Dashboard />}</main>
+      <main
+        onScroll={() => {
+          if (menu) popup(undefined);
+        }}
+      >
+        <header>
+          <h1>{page}</h1>
+          {!settings && (items.length > 0 || favorites) && create}
+        </header>
+        {error && !modal && <p role="alert">{error}</p>}
+        {settings ? (
+          <section className="options">
+            <h2>Appearance</h2>
+            <div className="switch">
+              {themes.map((theme) => (
+                <button
+                  key={theme}
+                  aria-pressed={prefs.theme === theme}
+                  onClick={() => prefer({ theme })}
+                >
+                  {theme}
+                </button>
+              ))}
+            </div>
+            <h2>Dashboard view</h2>
+            {toggle}
+            <h2>Default sorting</h2>
+            {sort}
+          </section>
+        ) : (
+          <>
+            <div className="toolbar">
+              <label className="search">
+                <Search />
+                <input
+                  aria-label="Search workspaces"
+                  type="search"
+                  value={query}
+                  onChange={(e) => {
+                    search(e.target.value);
+                    show(48);
+                  }}
+                  placeholder="Search workspaces"
+                />
+              </label>
+              {sort}
+              {toggle}
+            </div>
+            {!results.length ? (
+              <section className="center empty">
+                <div className="stack">
+                  {query ? <Search /> : favorites ? <Star /> : <Folder />}
+                </div>
+                <h2>
+                  {query
+                    ? "No matching workspaces"
+                    : favorites
+                      ? "No favorites yet"
+                      : "No workspaces yet"}
+                </h2>
+                <p>
+                  {query
+                    ? "Try another name or description."
+                    : favorites
+                      ? "Select the star on a workspace to keep it here."
+                      : "Create a workspace to organize your projects."}
+                </p>
+                {query ? (
+                  <button onClick={() => search("")}>Clear search</button>
+                ) : favorites ? (
+                  <button onClick={() => navigate("All Workspaces")}>
+                    Browse workspaces
+                  </button>
+                ) : (
+                  create
+                )}
+              </section>
+            ) : (
+              <div className={"cards " + prefs.view}>
+                {results.slice(0, limit).map((w) => (
+                  <WorkspaceCard
+                    key={w.id}
+                    w={w}
+                    sort={prefs.sort}
+                    busy={busy}
+                    expanded={menu?.item.id === w.id}
+                    change={change}
+                    more={more}
+                    trigger={trigger}
+                    dialog={dialog}
+                  />
+                ))}
+              </div>
+            )}
+            {results.length > limit && (
+              <button className="load" onClick={() => show(limit + 48)}>
+                Show more ({results.length - limit})
+              </button>
+            )}
+          </>
+        )}
+      </main>
+      {menu && (
+        <div
+          className="menu"
+          ref={menuRef}
+          style={{ top: menu.y, left: menu.x }}
+        >
+          {(["Details", "Edit", "Duplicate", "Delete"] as const).map((mode) => (
+            <button
+              key={mode}
+              onClick={() => {
+                popup(undefined);
+                trigger.current?.focus();
+                if (mode === "Duplicate")
+                  void change({ kind: "duplicate", id: menu.item.id });
+                else dialog({ mode, item: menu.item });
+              }}
+            >
+              {mode}
+            </button>
+          ))}
+        </div>
+      )}
+      {modal && (
+        <WorkspaceDialog
+          modal={modal}
+          items={items}
+          submit={change}
+          close={() => dialog()}
+          busy={busy}
+          error={error}
+        />
+      )}
+      {notice && (
+        <div className="toast" aria-live="polite">
+          <Check />
+          {notice}
+        </div>
+      )}
     </>
   );
 }

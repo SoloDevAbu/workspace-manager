@@ -22,3 +22,10 @@ Run `pnpm tauri bundle --debug --bundles nsis --ci` on Windows or substitute dmg
 PRs to main and main pushes trigger validation except documentation-only changes. Manual dispatch forces a run. New commits cancel superseded PR jobs. One Ubuntu job validates the frontend and shares dist. Standard Windows and macOS runners cache Rust dependencies and use only the pinned Tauri CLI for bundling. They reuse the debug build for smoke and packaging. Web and debug artifacts expire after one day.
 
 After both targets pass, a seven-day PR marker records the tested Git tree. Main runs skip heavy work only on a matching marker from a successful PR workflow. Missing evidence, API failures and changed trees trigger validation. A lightweight push job is necessary to check this. No signing, deployment or release workflow runs. Keep future production publishing separate.
+
+## Phase 1 regression checks
+
+- Run `pnpm test` for selection, validation, large datasets, startup and rejected preference writes. Run `pnpm exec playwright test e2e/workspaces.spec.ts` with a current build for offline CRUD, confirmation, right-click actions, keyboard navigation, preferences on reload and bounded rendering. The browser suite uses disposable preview storage and disconnects after the page loads.
+- From src-tauri run `cargo test --locked --no-default-features --test workspaces` for upgrade, rollback, validation, persistence, independent copies and scale. The storage test also checks refusal to downgrade.
+- The native harness supplies a fresh temporary directory. The first debug WebView creates, duplicates, deletes, edits, favorites and saves preferences through real IPC. Python checks the SQLite row independently. A second process verifies the restored workspace and preferences through startup IPC and checks Settings navigation. The harness compares identities across launches. The installed Windows app uses a separate temporary database.
+- Screenshots under docs/screenshots show records created through the browser testing UI. No records are seeded in the application.

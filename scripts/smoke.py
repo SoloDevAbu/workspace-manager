@@ -1,6 +1,8 @@
 """Run a debug binary with embedded assets, then sample its idle host process."""
 from pathlib import Path
-from subprocess import PIPE
+from subprocess import PIPE, run
+from tempfile import TemporaryDirectory
+import sqlite3
 from time import monotonic, sleep
 import os
 import sys
@@ -11,8 +13,10 @@ if sys.platform == "win32":
     binary = binary.with_suffix(".exe")
 
 command = [str(binary)]
+sandbox = TemporaryDirectory()
+env = {**os.environ, "WM_SMOKE_DIR": sandbox.name}
 start = monotonic()
-app = psutil.Popen([*command, "--smoke"], stdout=PIPE, text=True)
+app = psutil.Popen([*command, "--smoke"], stdout=PIPE, text=True, env=env)
 try:
     output, _ = app.communicate(timeout=30)
 finally:
@@ -23,6 +27,23 @@ print(f"Launch through navigation and exit: {elapsed:.3f}s")
 if app.returncode != 0 or "WORKSPACE_SMOKE_OK" not in output:
     raise SystemExit(f"WebView smoke failed (exit {app.returncode}, output {output!r})")
 
+def stored_id():
+    db = sqlite3.connect(Path(sandbox.name) / "smoke.sqlite")
+    try:
+        rows = db.execute("SELECT id, name, favorite FROM workspaces").fetchall()
+        if len(rows) != 1 or rows[0][1:] != ("Reopened", 1):
+            raise SystemExit("Smoke workspace missing")
+        return rows[0][0]
+    finally:
+        db.close()
+
+
+identity = stored_id()
+reopened = run([*command, "--smoke"], capture_output=True, text=True, env=env,
+               check=True, timeout=30)
+if "WORKSPACE_SMOKE_OK" not in reopened.stdout or stored_id() != identity:
+    raise SystemExit("Restart persistence failed")
+sandbox.cleanup()
 print("WORKSPACE_SMOKE_OK")
 app = psutil.Popen(command)
 try:

@@ -2,6 +2,7 @@
 from pathlib import Path
 import os
 import subprocess
+from tempfile import TemporaryDirectory
 
 
 def nsis_payload(binary):
@@ -28,8 +29,9 @@ def verify():
     matches = [p for p in files if p.read_bytes() == expected]
     if len(matches) != 1:
         raise RuntimeError(f"No unique match for tested binary in {names}")
-    check = subprocess.run([str(matches[0]), "--smoke"], capture_output=True,
-                           text=True, timeout=30, check=True)
+    with TemporaryDirectory() as temp:
+        check = subprocess.run([str(matches[0]), "--smoke"], capture_output=True,
+                           text=True, timeout=30, env={**os.environ, "WM_SMOKE_DIR": temp}, check=True)
     if "WORKSPACE_SMOKE_OK" not in check.stdout:
         raise RuntimeError("Installed WebView did not complete navigation")
 

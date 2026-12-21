@@ -2,15 +2,20 @@ import { afterEach, expect, test, vi } from "vitest";
 import { cleanup, render, screen, fireEvent } from "@testing-library/react";
 import { App } from "./App";
 import { health } from "./native";
-vi.mock("./native", () => ({ health: vi.fn() }));
+vi.mock("./native", () => ({ health: vi.fn(), savePreferences: vi.fn() }));
 afterEach(cleanup);
 test("reports native readiness and navigates", async () => {
-  vi.mocked(health).mockResolvedValueOnce("Ready · Windows");
+  vi.mocked(health).mockResolvedValueOnce({
+    status: "Ready · Windows",
+    items: [],
+    prefs: { theme: "System", sort: "Name", view: "Grid" },
+    smoke: false,
+  });
   render(<App />);
   await screen.findByText("Ready · Windows");
   fireEvent.click(screen.getByText("Settings"));
   expect(screen.getByText("Appearance")).toBeTruthy();
-  fireEvent.click(screen.getByText("Workspaces"));
+  fireEvent.click(screen.getByText("All Workspaces"));
   expect(screen.getByText("No workspaces yet")).toBeTruthy();
 });
 test("handles IPC failure without leaking errors", async () => {
@@ -18,4 +23,21 @@ test("handles IPC failure without leaking errors", async () => {
   render(<App />);
   await screen.findByText("Local storage unavailable");
   expect(document.body.textContent).not.toContain("private path");
+});
+test("keeps last saved theme and reports rejected writes", async () => {
+  const api = await import("./native");
+  vi.mocked(api.health).mockResolvedValueOnce({
+    status: "Ready · Windows",
+    items: [],
+    prefs: { theme: "Light", sort: "Modified", view: "List" },
+    smoke: false,
+  });
+  vi.mocked(api.savePreferences).mockRejectedValueOnce(new Error("sensitive"));
+  render(<App />);
+  await screen.findByText("Ready · Windows");
+  fireEvent.click(screen.getByText("Settings"));
+  fireEvent.click(screen.getByText("Dark"));
+  await screen.findByText("Could not save preferences. Please try again.");
+  expect(document.documentElement.dataset.theme).toBe("Light");
+  expect(document.body.textContent).not.toContain("sensitive");
 });
