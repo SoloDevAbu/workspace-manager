@@ -5,6 +5,7 @@ test("restore confirmation is explicit and single use, with retry and cancellati
 }) => {
   await page.addInitScript(() => {
     let n = 0;
+    let current = "";
     let cancel = () => {};
     const base = {
       name: "Design studio",
@@ -22,7 +23,7 @@ test("restore confirmation is explicit and single use, with retry and cancellati
       __TAURI_INTERNALS__: {
         invoke: (
           command: string,
-          args: { allow?: string | null; key?: string },
+          args: { run?: string; allow?: string | null; key?: string },
         ) => {
           switch (command) {
             case "health":
@@ -54,10 +55,12 @@ test("restore confirmation is explicit and single use, with retry and cancellati
                 issues: [],
               });
             case "cancel_restore":
-              cancel();
+              if (args.run === current) cancel();
               return Promise.resolve();
             case "restore_layout": {
               n++;
+              if (!args.run || args.run === current) throw Error();
+              current = args.run;
               if (
                 args.key !== "layout" ||
                 args.allow !== (n === 3 ? "permit" : null)

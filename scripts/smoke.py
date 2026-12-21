@@ -8,6 +8,7 @@ import os
 import sys
 import psutil
 from native_probe import controlled_windows
+from resources import children_rss, restart, startup
 
 binary = Path("src-tauri/target/debug/workspace-manager")
 if sys.platform == "win32":
@@ -27,6 +28,8 @@ elapsed = monotonic() - start
 print(f"Launch through navigation and exit: {elapsed:.3f}s")
 if app.returncode != 0 or "WORKSPACE_SMOKE_OK" not in output:
     raise SystemExit(f"WebView smoke failed (exit {app.returncode}, output {output!r})")
+
+startup(output, "Fresh")
 
 def stored_id():
     db = sqlite3.connect(Path(sandbox.name) / "smoke.sqlite")
@@ -68,8 +71,7 @@ def restore_probe(fixture, launch):
 
 identity = stored_id()
 with controlled_windows(sandbox.name) as fixture:
-    reopened = run([*command, "--smoke"], capture_output=True, text=True,
-                   env={**env, **fixture}, timeout=30)
+    reopened = restart([*command, "--smoke"], {**env, **fixture})
     if fixture:
         markers = set(reopened.stdout.splitlines())
         if "PROBE_NATIVE_OK" not in markers:
@@ -113,6 +115,7 @@ try:
     sleep(5)
     cpu = app.cpu_percent(interval=3)
     rss = app.memory_info().rss / 2**20
+    print(f"::notice::Idle child RSS MiB {children_rss(app)}")
     print(f"Host RSS {rss:.1f} MiB, CPU {cpu:.1f}%")
     if os.environ.get("GITHUB_ACTIONS") == "true":
         print(f"::notice::Launch through exit {elapsed:.3f}s, host RSS {rss:.1f} MiB, CPU {cpu:.1f}%")

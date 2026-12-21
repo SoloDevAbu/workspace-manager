@@ -114,7 +114,7 @@ impl Platform for Native {
                     fallback.insert(pid);
                     continue;
                 }
-                match ax_windows(pid) {
+                match ax_windows(pid, true) {
                     Ok(windows) if !windows.is_empty() => {
                         for (i, w) in windows.into_iter().enumerate() {
                             scan.add(i, w.window)
@@ -193,7 +193,67 @@ fn error(code: AXError) -> Issue {
     }
 }
 
-fn ax_windows(pid: u32) -> std::result::Result<Vec<Live>, Issue> {
+fn attributes(include_title: bool) -> CFArray<CFString> {
+    let names = [
+        "AXPosition",
+        "AXSize",
+        "AXMinimized",
+        "AXFullScreen",
+        "AXTitle",
+    ];
+    CFArray::from_CFTypes(
+        &names[..if include_title { 5 } else { 4 }]
+            .iter()
+            .map(|n| CFString::new(n))
+            .collect::<Vec<_>>(),
+    )
+}
+
+// The caller holds the retained AX element throughout this bounded read.
+fn read_window(
+    proxy: AXUIElementRef,
+    pid: u32,
+    keys: &CFArray<CFString>,
+) -> std::result::Result<Window, Issue> {
+    unsafe {
+        let mut out = ptr::null();
+        let code =
+            AXUIElementCopyMultipleAttributeValues(proxy, keys.as_concrete_TypeRef(), 0, &mut out);
+        if code != 0 || out.is_null() {
+            return Err(error(code));
+        }
+        let attrs = CFArray::wrap_under_create_rule(out);
+        let get = |index| element(&attrs, index);
+        let title = (keys.len() == 5)
+            .then(|| get(4))
+            .flatten()
+            .and_then(|v| v.downcast::<CFString>())
+            .map(|s| s.to_string().chars().take(1024).collect());
+        let bounds = get(0).zip(get(1)).and_then(|(p, s)| geometry(&p, &s));
+        let mini = get(2).as_ref().and_then(boolean);
+        let full = get(3).as_ref().and_then(boolean);
+        let state = match (mini, full) {
+            (Some(true), _) => Some(State::Minimized),
+            (_, Some(true)) => Some(State::Fullscreen),
+            (Some(false), Some(false)) => Some(State::Normal),
+            _ => None,
+        };
+        Ok(Window {
+            pid,
+            title,
+            bounds,
+            state,
+            visible: if mini == Some(true) {
+                Some(false)
+            } else {
+                None
+            },
+            display: None,
+            dpi: None,
+        })
+    }
+}
+fn ax_windows(pid: u32, include_title: bool) -> std::result::Result<Vec<Live>, Issue> {
     let started = Instant::now();
     // All Create/Copy references are owned by RAII wrappers. Set timeouts on
     // each proxy because a per-element timeout isn't inherited by child proxies.
@@ -215,71 +275,25 @@ fn ax_windows(pid: u32) -> std::result::Result<Vec<Live>, Issue> {
         let list = CFType::wrap_under_create_rule(ptr)
             .downcast_into::<CFArray>()
             .ok_or(Issue::Unavailable)?;
-        let keys = CFArray::from_CFTypes(
-            &[
-                "AXTitle",
-                "AXPosition",
-                "AXSize",
-                "AXMinimized",
-                "AXFullScreen",
-            ]
-            .map(CFString::new),
-        );
+        let keys = attributes(include_title);
         let mut result = vec![];
-        let mut seen = Vec::new();
+
         for i in 0..list.len() {
             if started.elapsed() > Duration::from_millis(450) {
                 return Err(Issue::Timeout);
             }
             let w = element(&list, i).ok_or(Issue::Changed)?;
-            if w.type_of() != AXUIElementGetTypeID() || seen.contains(&w) {
+            if w.type_of() != AXUIElementGetTypeID() || result.iter().any(|l: &Live| l.element == w)
+            {
                 continue;
             }
             let proxy = w.as_CFTypeRef() as AXUIElementRef;
-            seen.push(w);
+
             if AXUIElementSetMessagingTimeout(proxy, 0.12) != 0 {
                 return Err(Issue::Unavailable);
             }
-            let mut out = ptr::null();
-            let code = AXUIElementCopyMultipleAttributeValues(
-                proxy,
-                keys.as_concrete_TypeRef(),
-                0,
-                &mut out,
-            );
-            if code != 0 || out.is_null() {
-                return Err(error(code));
-            }
-            let attrs = CFArray::wrap_under_create_rule(out);
-            let get = |index| element(&attrs, index);
-            let title = get(0)
-                .and_then(|v| v.downcast::<CFString>())
-                .map(|s| s.to_string().chars().take(1024).collect());
-            let bounds = get(1).zip(get(2)).and_then(|(p, s)| geometry(&p, &s));
-            let mini = get(3).as_ref().and_then(boolean);
-            let full = get(4).as_ref().and_then(boolean);
-            let state = match (mini, full) {
-                (Some(true), _) => Some(State::Minimized),
-                (_, Some(true)) => Some(State::Fullscreen),
-                (Some(false), Some(false)) => Some(State::Normal),
-                _ => None,
-            };
-            result.push(Live {
-                element: seen.last().unwrap().clone(),
-                window: Window {
-                    pid,
-                    title,
-                    bounds,
-                    state,
-                    visible: if mini == Some(true) {
-                        Some(false)
-                    } else {
-                        None
-                    },
-                    display: None,
-                    dpi: None,
-                },
-            });
+            let window = read_window(proxy, pid, &keys)?;
+            result.push(Live { element: w, window });
         }
         Ok(result)
     }
@@ -401,11 +415,11 @@ impl Operations for Desktop {
         }
         let mut result = vec![];
         for &pid in pids {
-            result.extend(ax_windows(pid).map_err(|_| "Window information unavailable")?)
+            result.extend(ax_windows(pid, false).map_err(|_| "Window information unavailable")?)
         }
         Ok(result)
     }
-    fn launch(&self, key: &str, fixture: Option<&str>) -> Result<()> {
+    fn launch(&self, key: &str, fixture: Option<&str>, stop: &dyn Fn() -> bool) -> Result<()> {
         let ws = NSWorkspace::sharedWorkspace();
         let id = NSString::from_str(key);
         let url = if let Some(test) = fixture {
@@ -441,6 +455,12 @@ impl Operations for Desktop {
         config.setActivates(false);
         config.setCreatesNewApplicationInstance(false);
         config.setPromptsUserIfNeeded(false);
+        if stop() {
+            return Err(CANCELLED);
+        }
+        if !trusted() {
+            return Err(DENIED);
+        }
         ws.openApplicationAtURL_configuration_completionHandler(&url, &config, None);
         Ok(())
     }
@@ -471,13 +491,10 @@ impl Operations for Desktop {
             }
             Ok(())
         };
+        let keys = attributes(false);
         let current = || {
             check()?;
-            self.windows(&[pid])?
-                .into_iter()
-                .find(|w| w.element == live.element)
-                .map(|w| w.window)
-                .ok_or(CHANGED)
+            read_window(proxy, pid, &keys).map_err(|_| CHANGED)
         };
         let now = current()?;
         if now.bounds != live.window.bounds || now.state != live.window.state {

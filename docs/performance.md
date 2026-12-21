@@ -99,3 +99,5 @@ Production JS and CSS measure 84,011 bytes gzipped, up 631 from Phase 3 with 989
 The matcher uses two passes at most with quadratic comparisons within one application. Work stays off the UI thread. Native tests report time in the placement adapter including verification separately from the worker interval that includes launch readiness. Neither is a measure of time to user-visible paint.
 
 Phase 3 startup investigation found that the capture fixture runs outside the first launch timer. That timer includes process and WebView startup, fresh database creation, workspace edits, navigation and exit. In a Linux microcheck with Python SQLite 3.53.1, 31 separate fresh file opens, immediate schema transactions, user_version updates and closes per variant took median 14.94 ms through 002 and 12.11 ms through 003. This did not reproduce a hundreds-of-milliseconds migration regression. It does not isolate WebView startup or match native runner hardware. Compare fixed-host cold and warm starts separately during the planned audit.
+
+- [Phase 4.1 measurements, fixes and remaining risks](audit-4.1.md)

@@ -69,3 +69,11 @@ Tool Help process inspection detects exact image locations even without visible 
 ### macOS ARM64
 
 AppKit screen preparation stays on the main thread. Running bundle queries include apps without windows. NSWorkspace resolves a unique application URL and NSBundle verifies the identifier and executable. Require a canonical local app in /Applications or /System/Applications. Launch without activation or a forced new instance. Accessibility must be authorized. Use retained AX elements with per-proxy timeouts, check owner PID and bundle again and require writable attributes for position, size and minimization. Work in logical points. Spaces, protected windows, fullscreen, app-controlled sizing and permission changes may prevent placement. Screen Recording is unnecessary. Neither platform proves publisher identity or handles a relocated executable automatically.
+
+## Audit refinements
+
+Each restore supplies a fresh run UUID for cancellation only. Register its stop flag and ownership together. Cancel messages can precede worker registration or arrive during a retry. Only the matching operation observes the stop flag. The UUID conveys no launch authority. The deadline begins before storage access. Launch rechecks cancellation at the OS boundary and permission loss stops the readiness wait.
+
+Windows shares one short-lived process inventory across identity lookups, with fresh lookups before and following launches. Verification uses the path read during the same owner-checked inspection. macOS re-reads attributes directly on the retained, PID-checked element. Both adapters omit titles on restore. An up-to-date SQLite database opens without a writer reservation. Migrations recheck user_version after acquiring the immediate transaction.
+
+For groups of at least 16 placements the planner can prove a unique complete geometry assignment with an X-sorted index. Close rectangles outrank every non-close pair. Require unique candidates, distinct destinations and consistent instance relationships. Identical live evidence in a group of multiple windows cannot yield any unique first choice. Other cases, including dense columns, use the existing reciprocal ranking. See the [audit](audit-4.1.md).

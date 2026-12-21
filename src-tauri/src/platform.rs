@@ -264,7 +264,7 @@ pub trait Operations: Sized {
     fn displays(&self) -> &[Display];
     fn running(&self, key: &str) -> Result<Vec<u32>>;
     fn windows(&self, pids: &[u32]) -> Result<Vec<Live>>;
-    fn launch(&self, key: &str, fixture: Option<&str>) -> Result<()>;
+    fn launch(&self, key: &str, fixture: Option<&str>, stop: &dyn Fn() -> bool) -> Result<()>;
     fn place(
         &self,
         key: &str,
@@ -290,7 +290,7 @@ impl Operations for Desktop {
     fn windows(&self, _: &[u32]) -> Result<Vec<Live>> {
         Err(UNSUPPORTED)
     }
-    fn launch(&self, _: &str, _: Option<&str>) -> Result<()> {
+    fn launch(&self, _: &str, _: Option<&str>, _: &dyn Fn() -> bool) -> Result<()> {
         Err(UNSUPPORTED)
     }
     fn place(

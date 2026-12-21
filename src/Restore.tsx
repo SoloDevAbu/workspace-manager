@@ -14,6 +14,7 @@ export function Restore({ item }: { item: Workspace }) {
   const [result, set] = useState<Outcome>();
   const [stopping, stop] = useState(false);
   const [error, warn] = useState("");
+  const operation = useRef<ReturnType<typeof crypto.randomUUID>>(undefined);
   const key = item.layout?.id;
   if (!key || !nativeDesktop()) return null;
   async function run(allow?: string) {
@@ -23,7 +24,8 @@ export function Restore({ item }: { item: Workspace }) {
     warn("");
     set(undefined);
     try {
-      set(await restoreLayout(key, allow));
+      operation.current = crypto.randomUUID();
+      set(await restoreLayout(key, allow, operation.current));
     } catch (e) {
       warn(typeof e === "string" ? e : "Restore failed");
     }
@@ -37,7 +39,8 @@ export function Restore({ item }: { item: Workspace }) {
       warn("");
     } else {
       stop(true);
-      void cancelRestore().catch(() => stop(false));
+      if (operation.current)
+        void cancelRestore(operation.current).catch(() => stop(false));
     }
   }
   return (

@@ -95,6 +95,20 @@ test("large library renders bounded pages and searches all records", async ({
   page,
 }) => {
   await page.addInitScript(() => {
+    const observer = new MutationObserver(() => {
+      const count = document.querySelectorAll("article").length;
+      if (count === 48 && !performance.getEntriesByName("cards").length)
+        performance.mark("cards");
+      if (count === 1 && performance.getEntriesByName("query").length) {
+        performance.measure("filter", "query");
+        observer.disconnect();
+      }
+    });
+    observer.observe(document, { subtree: true, childList: true });
+    document.addEventListener("input", () => performance.mark("query"), {
+      capture: true,
+      once: true,
+    });
     const items = Array.from({ length: 1000 }, (_, i) => ({
       id: String(i),
       name: "Project " + i,
@@ -120,4 +134,11 @@ test("large library renders bounded pages and searches all records", async ({
   await page.getByRole("searchbox").fill("Project 999");
   await expect(page.getByRole("article")).toHaveCount(1);
   await expect(page.getByRole("article")).toContainText("Project 999");
+  console.log(
+    "1000 records, navigation to 48 cards and input to filtered DOM (ms)",
+    await page.evaluate(() => [
+      performance.getEntriesByName("cards")[0].startTime,
+      performance.getEntriesByName("filter")[0].duration,
+    ]),
+  );
 });

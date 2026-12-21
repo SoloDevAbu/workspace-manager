@@ -186,6 +186,64 @@ impl Best {
 // Require reciprocal unique choices. Exact placements anchor process groups.
 // Neither enumeration order nor the numeric PID is a tie breaker.
 fn matches(saved: &[Placement], live: &[&Window]) -> Vec<Option<usize>> {
+    if saved.len() >= 16 && !live.is_empty() {
+        // Identical evidence ties every row on the first pass. No instance
+        // anchor can arise, even when these windows span multiple processes.
+        if live.len() > 1
+            && live
+                .iter()
+                .all(|w| w.bounds == live[0].bounds && w.state == live[0].state)
+        {
+            return vec![None; saved.len()];
+        }
+        if let Some(plan) = unique_geometry(saved, live) {
+            return plan;
+        }
+    }
+    ranked(saved, live)
+}
+
+// A complete bijection of unique close rectangles always beats every
+// non-close edge, regardless of state. Fall back on any doubt, including
+// crowded columns, to bound the index overhead on dense layouts.
+fn unique_geometry(saved: &[Placement], live: &[&Window]) -> Option<Vec<Option<usize>>> {
+    if saved.len() != live.len() {
+        return None;
+    }
+    let mut sorted = live
+        .iter()
+        .enumerate()
+        .map(|(j, w)| Some((w.bounds?, j)))
+        .collect::<Option<Vec<_>>>()?;
+    sorted.sort_unstable_by(|a, b| a.0.x.total_cmp(&b.0.x));
+    let mut plan = Vec::with_capacity(saved.len());
+    let mut used = vec![false; live.len()];
+    let mut groups = HashMap::new();
+    let mut reverse = HashMap::new();
+    for s in saved {
+        let b = s.bounds?;
+        let lo = sorted.partition_point(|(r, _)| b.x - r.x > 4.);
+        let hi = sorted.partition_point(|(r, _)| r.x - b.x <= 4.);
+        if hi - lo > 32 {
+            return None;
+        }
+        let mut nearby = sorted[lo..hi].iter().filter(|(r, _)| close(*r, b));
+        let j = nearby.next()?.1;
+        let pid = live[j].pid;
+        if nearby.next().is_some()
+            || used[j]
+            || *groups.entry(s.instance).or_insert(pid) != pid
+            || *reverse.entry(pid).or_insert(s.instance) != s.instance
+        {
+            return None;
+        }
+        used[j] = true;
+        plan.push(Some(j))
+    }
+    Some(plan)
+}
+
+fn ranked(saved: &[Placement], live: &[&Window]) -> Vec<Option<usize>> {
     let mut result = vec![None; saved.len()];
     let mut used = vec![false; live.len()];
     let mut groups = HashMap::new();
@@ -346,7 +404,7 @@ fn run(
                 out.issue(name, CANCELLED);
                 break;
             }
-            desktop.launch(key, fixture).and_then(|_| {
+            desktop.launch(key, fixture, stop).and_then(|_| {
                 wait_for(
                     &desktop,
                     key,
@@ -440,8 +498,13 @@ fn wait_for(
             return Err(CANCELLED);
         }
         std::thread::sleep(Duration::from_millis(150));
-        let Ok(pids) = desktop.running(key) else {
-            continue;
+        if stop() {
+            return Err(CANCELLED);
+        }
+        let pids = match desktop.running(key) {
+            Ok(pids) => pids,
+            Err(crate::platform::DENIED) => return Err(crate::platform::DENIED),
+            Err(_) => continue,
         };
         if pids.is_empty() {
             continue;
@@ -623,7 +686,7 @@ mod tests {
         fn windows(&self, _: &[u32]) -> Result<Vec<Live>> {
             Ok(vec![])
         }
-        fn launch(&self, key: &str, _: Option<&str>) -> Result<()> {
+        fn launch(&self, key: &str, _: Option<&str>, _: &dyn Fn() -> bool) -> Result<()> {
             assert_eq!(key, "org.missing");
             Err(BLOCKED)
         }
@@ -653,6 +716,16 @@ mod tests {
             wait_for(&Fake, "org.missing", false, &|| false, Duration::ZERO),
             Err(TIMEOUT)
         ));
+        assert!(matches!(
+            wait_for(
+                &Fake,
+                "org.denied",
+                false,
+                &|| false,
+                Duration::from_secs(2)
+            ),
+            Err(crate::platform::DENIED)
+        ));
         let stopped = run(snapshot(), Fake, None, None, &|| true).unwrap();
         assert_eq!(stopped.rows.len(), 1);
         assert!(matches!(
@@ -680,6 +753,65 @@ mod tests {
             }
             times.sort();
             println!("{n} windows {:?}", times[2])
+        }
+    }
+
+    #[test]
+    fn compare_planners() {
+        for case in ["ten per app", "distinct", "tied", "shifted"] {
+            let (mut saved, mut live) = data(500);
+            if case == "tied" {
+                for w in &mut live {
+                    w.bounds = None
+                }
+            }
+            if case == "shifted" {
+                for w in &mut live {
+                    w.bounds.as_mut().unwrap().x += 20000.
+                }
+            }
+            let size = if case == "ten per app" { 10 } else { 500 };
+            let refs: Vec<_> = live.iter().rev().collect();
+            let measure = |f: fn(&[Placement], &[&Window]) -> Vec<Option<usize>>| {
+                let mut times = vec![];
+                let mut plans = vec![];
+                for _ in 0..5 {
+                    let start = Instant::now();
+                    plans = saved
+                        .chunks(size)
+                        .zip(refs.rchunks(size))
+                        .map(|(a, b)| f(a, b))
+                        .collect::<Vec<_>>();
+                    times.push(start.elapsed());
+                }
+                times.sort();
+                (plans, times[2])
+            };
+            let (before, t) = measure(ranked);
+            let (after, u) = measure(matches);
+            assert_eq!(before, after);
+            println!("{case}: reference {t:?}, current {u:?}");
+            saved[0].instance = Uuid::new_v4();
+            assert_eq!(
+                matches(&saved[..32], &refs[..32]),
+                ranked(&saved[..32], &refs[..32])
+            );
+        }
+    }
+    #[test]
+    fn fast_path_preserves_ambiguity_and_instances() {
+        let (mut s, mut l) = data(40);
+        for i in 0..40 {
+            l.rotate_left(3);
+            l[i].pid += 1;
+            if i % 3 == 0 {
+                s[i].bounds = None
+            }
+            if i % 5 == 0 {
+                l[i].bounds = l[0].bounds
+            }
+            let refs: Vec<_> = l.iter().collect();
+            assert_eq!(matches(&s, &refs), ranked(&s, &refs));
         }
     }
 }

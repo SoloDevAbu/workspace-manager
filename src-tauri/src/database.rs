@@ -10,6 +10,12 @@ const MIGRATIONS: &[&str] = &[
 pub fn initialize(path: &Path) -> Result<Connection> {
     let mut db = Connection::open(path)?;
     db.pragma_update(None, "foreign_keys", true)?;
+    // Current installations need no writer reservation. Recheck under the
+    // immediate lock before applying any pending migrations.
+    let version: usize = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    if version == MIGRATIONS.len() {
+        return Ok(db);
+    }
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let current: usize = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
     let pending = MIGRATIONS
@@ -28,6 +34,17 @@ pub fn initialize(path: &Path) -> Result<Connection> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn current_schema_opens_during_a_reserved_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("db");
+        let mut writer = initialize(&path).unwrap();
+        let _reserved = writer
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .unwrap();
+        let reader = initialize(&path).unwrap();
+        assert!(crate::workspace::load(&reader).unwrap().items.is_empty());
+    }
     #[test]
     fn initializes_in_memory() {
         initialize(Path::new(":memory:")).unwrap();

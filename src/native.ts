@@ -69,16 +69,19 @@ export async function savePreferences(prefs: Preferences) {
   if (isTauri()) return invoke<void>("save_preferences", { prefs });
   persist({ ...preview(), prefs });
 }
+let ready = 0;
 export async function health() {
   if (!isTauri())
     return { ...preview(), status: "Browser preview", smoke: false };
   const [platform, smoke, state] =
     await invoke<[string, boolean, Dashboard]>("health");
+  if (smoke) ready = performance.now();
   return { ...state, status: "Ready · " + platform, smoke };
 }
 
 // Only requested by the debug executable in an isolated temporary directory.
 export async function smoke(state: Dashboard & { status: string }) {
+  const render = Math.round((performance.now() - ready) * 1000);
   const first = state.items[0];
   if (!first) {
     const a = await changeWorkspace({
@@ -132,17 +135,25 @@ export async function smoke(state: Dashboard & { status: string }) {
         if (!result.failed) await restoreLayout(first.layout.id);
       }
     } else {
-      const [token, report] = await beginCapture();
-      if (report.apps.length !== 1 || report.apps[0]?.windows.length !== 2)
-        return;
-      const index = report.apps[0].windows.findIndex(
-        (w) => w.title === "Detection fixture",
-      );
-      await saveCapture(
-        token,
-        [{ app: 0, windows: [Math.max(0, index)] }],
-        first,
-      );
+      let item = first;
+      // Debug smoke only. Rust limits the report and launch target to the fixture.
+      for (let cycle = 0; cycle < 12; cycle++) {
+        const [token, report] = await beginCapture();
+        if (report.apps.length !== 1 || report.apps[0]?.windows.length !== 2)
+          return;
+        const index = report.apps[0].windows.findIndex(
+          (w) => w.title === "Detection fixture",
+        );
+        item = await saveCapture(
+          token,
+          [{ app: 0, windows: [Math.max(0, index)] }],
+          item,
+        );
+        if (!item.layout) return;
+        if (report.access === "Limited") break;
+        const check = await restoreLayout(item.layout.id);
+        if (check.failed || check.restored !== 1 || check.launched) return;
+      }
     }
   }
   document.querySelector<HTMLButtonElement>("#settings")?.click();
@@ -151,7 +162,7 @@ export async function smoke(state: Dashboard & { status: string }) {
       document.querySelector("h1")?.textContent === "Settings" &&
       document.querySelector("[role=status]")?.textContent?.includes("Ready")
     )
-      void invoke("smoke_complete");
+      void invoke("smoke_complete", { render });
   });
 }
 
@@ -222,7 +233,11 @@ export type Outcome = {
   launched: number;
   confirm: string | null;
 };
-export const restoreLayout = (key: string, allow?: string) =>
-  invoke<Outcome>("restore_layout", { key, allow: allow ?? null });
-export const cancelRestore = () => invoke<void>("cancel_restore");
+export const restoreLayout = (
+  key: string,
+  allow?: string,
+  run = crypto.randomUUID(),
+) => invoke<Outcome>("restore_layout", { key, allow: allow ?? null, run });
+export const cancelRestore = (run: string) =>
+  invoke<void>("cancel_restore", { run });
 export const nativeDesktop = isTauri;

@@ -57,6 +57,7 @@ jobs:
         with:
           path: ${{ env.STORE }}
           key: pnpm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: pnpm-${{ runner.os }}-
       - if: steps.plan.outputs.needed == 'true'
         run: |
           pnpm install --frozen-lockfile
@@ -132,6 +133,7 @@ jobs:
         id: installer
         with:
           name: debug-${{ matrix.format }}
+          compression-level: 0 # NSIS and DMG payloads are already compressed
           path: payload/
           retention-days: 1
           if-no-files-found: error
