@@ -521,7 +521,7 @@ footer {
   width: fit-content;
 }
 @media (max-width: 900px) {
-  .List small {
+  .List article > small {
     display: none;
   }
   .List article {

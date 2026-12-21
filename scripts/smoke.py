@@ -56,6 +56,15 @@ with controlled_windows(sandbox.name) as fixture:
     reopened.check_returncode()
 if "WORKSPACE_SMOKE_OK" not in reopened.stdout or stored_id() != identity:
     raise SystemExit("Restart persistence failed")
+if fixture:
+    with sqlite3.connect(Path(sandbox.name) / "smoke.sqlite") as db:
+        if db.execute("SELECT workspace,apps,windows FROM snapshots").fetchall() != [(identity, 1, 1)]:
+            raise SystemExit("Selective capture failed")
+    db.close()
+    check = run([*command, "--smoke"], capture_output=True, text=True, env=env, timeout=30, check=True)
+    if "WORKSPACE_SMOKE_OK" not in check.stdout:
+        raise SystemExit("Layout reopening failed")
+    print("::notice::Controlled capture reopened successfully")
 sandbox.cleanup()
 print("WORKSPACE_SMOKE_OK")
 app = psutil.Popen(command)

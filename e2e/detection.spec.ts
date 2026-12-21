@@ -9,53 +9,7 @@ test("browser preview never invents a desktop", async ({ page }) => {
 });
 
 test("synthetic desktop navigation and manual refresh", async ({ page }) => {
-  const bounds = { x: 0, y: 0, width: 1920, height: 1080 };
-  const report: Report = {
-    access: "Standard",
-    issues: [],
-    displays: [
-      {
-        id: "DISPLAY1",
-        primary: true,
-        bounds,
-        work: { ...bounds, height: 1040 },
-        scale: 1.25,
-      },
-      {
-        id: "DISPLAY2",
-        primary: false,
-        bounds: { ...bounds, x: -1920 },
-        work: { ...bounds, x: -1920, height: 1040 },
-        scale: 1,
-      },
-    ],
-    apps: ["Atlas Editor", "Canvas Studio", "Notes"].map((name, i) => ({
-      name,
-      identity: name.replace(" ", "") + ".exe",
-      pids: [400 + i],
-      windows: [
-        {
-          pid: 400 + i,
-          title: ["Design system", "Library", "Release checklist"][i],
-          visible: true,
-          state: "Normal",
-          display: 0,
-          dpi: 120,
-          bounds: { x: 64, y: 48, width: 1280, height: 880 },
-        },
-      ],
-    })),
-  };
-  report.apps[0].pids.push(503);
-  report.apps[0].windows.push({
-    pid: 503,
-    title: "Project overview",
-    state: "Maximized",
-    display: 1,
-    dpi: 96,
-    bounds: { ...bounds, x: -1920, height: 1040 },
-    visible: true,
-  });
+  const report = fixture();
   await page.addInitScript((data) => {
     Object.assign(window, {
       isTauri: true,
@@ -180,4 +134,257 @@ test("limited access retains real layout controls without automatic prompts", as
     await row.evaluate((el) => el.blur());
     await page.screenshot({ path: "docs/screenshots/running-limited.png" });
   }
+});
+
+function fixture() {
+  const bounds = { x: 0, y: 0, width: 1920, height: 1080 };
+  const report: Report = {
+    access: "Standard",
+    issues: [],
+    displays: [
+      {
+        id: "DISPLAY1",
+        primary: true,
+        bounds,
+        work: { ...bounds, height: 1040 },
+        scale: 1.25,
+      },
+      {
+        id: "DISPLAY2",
+        primary: false,
+        bounds: { ...bounds, x: -1920 },
+        work: { ...bounds, x: -1920, height: 1040 },
+        scale: 1,
+      },
+    ],
+    apps: ["Atlas Editor", "Canvas Studio", "Notes"].map((name, i) => ({
+      name,
+      identity: name.replace(" ", "") + ".exe",
+      pids: [400 + i],
+      windows: [
+        {
+          pid: 400 + i,
+          title: ["Design system", "Library", "Release checklist"][i],
+          visible: true,
+          state: "Normal",
+          display: 0,
+          dpi: 120,
+          bounds: { x: 64, y: 48, width: 1280, height: 880 },
+        },
+      ],
+    })),
+  };
+  report.apps[0].pids.push(503);
+  report.apps[0].windows.push({
+    pid: 503,
+    title: "Project overview",
+    state: "Maximized",
+    display: 1,
+    dpi: 96,
+    bounds: { ...bounds, x: -1920, height: 1040 },
+    visible: true,
+  });
+  return report;
+}
+
+test("capture selection, review, cancel, update and remove a synthetic layout", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1160, height: 840 });
+  await page.addInitScript((data) => {
+    const prefs = { theme: "Light", sort: "Modified", view: "Grid" };
+    const layout = {
+      apps: 1,
+      windows: 1,
+      captured: 1700000000000,
+      id: "snapshot",
+    };
+    const item = {
+      id: "dest",
+      name: "Studio",
+      description: "",
+      icon: "Folder",
+      color: "Blue",
+      created: 1699900000000,
+      modified: 1700000000000,
+      favorite: false,
+    };
+    Object.assign(window, {
+      isTauri: true,
+      events: [],
+      __TAURI_INTERNALS__: {
+        invoke: async (command: string, args: unknown) => {
+          const log = (window as typeof window & { events: unknown[] }).events;
+          log.push([command, args]);
+          switch (command) {
+            case "health":
+              return ["Windows", false, { items: [item], prefs }];
+            case "begin_capture":
+              return ["token", data];
+            case "cancel_capture":
+              return;
+            case "save_capture":
+              return { ...item, layout };
+            case "clear_layout":
+              return item;
+            case "load_layout":
+              return {
+                ...data,
+                os: "Windows",
+                units: "px",
+                apps: [
+                  {
+                    ...data.apps[0],
+                    id: "app",
+                    kind: "Executable",
+                    windows: [
+                      {
+                        ...data.apps[0].windows[1],
+                        id: "win",
+                        display: "DISPLAY2",
+                        title: null,
+                      },
+                    ],
+                  },
+                ],
+              };
+            default:
+              throw Error();
+          }
+        },
+      },
+    });
+  }, fixture());
+  await page.goto("/");
+  const click = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  const events = () =>
+    page.evaluate(
+      () => (window as typeof window & { events: [string, unknown][] }).events,
+    );
+  await click("Capture current desktop");
+  await click("Select all");
+  await expect(page.getByText("3 apps · 4 windows selected")).toBeVisible();
+  await click("Deselect all");
+  await expect(page.getByRole("button", { name: "Review" })).toBeDisabled();
+  await page.getByRole("checkbox", { name: "Select Atlas Editor" }).check();
+  await page.getByRole("button", { name: /Atlas Editor/ }).click();
+  await page.getByRole("checkbox", { name: "Select Design system" }).uncheck();
+  if (process.env.CAPTURE_SCREENSHOT)
+    await page.screenshot({ path: "docs/screenshots/capture.png" });
+  await click("Review");
+  await expect(page.getByText(/Project overview/)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect
+    .poll(events)
+    .toContainEqual(["cancel_capture", { token: "token" }]);
+  expect((await events()).some(([c]) => c === "save_capture")).toBe(false);
+  await click("Actions for Studio");
+  await click("Capture");
+  await page
+    .getByRole("searchbox", { name: "Search apps and windows" })
+    .fill("overview");
+  await page.getByRole("checkbox", { name: "Select Project overview" }).check();
+  await click("Review");
+  await click("Save layout");
+  await expect(page.getByText(/1 app · 1 window · Captured/)).toBeVisible();
+  expect(await events()).toContainEqual([
+    "save_capture",
+    {
+      token: "token",
+      target: { existing: { id: "dest", replace: null } },
+      selection: [{ app: 0, windows: [1] }],
+    },
+  ]);
+  await click("Actions for Studio");
+  await click("Update layout");
+  await page.getByRole("checkbox", { name: "Select Atlas Editor" }).check();
+  await page.getByRole("button", { name: /Atlas Editor/ }).click();
+  await page.getByRole("checkbox", { name: "Select Design system" }).uncheck();
+  await click("Review");
+  await expect(page.getByText(/replaces the saved layout/)).toBeVisible();
+
+  await click("Replace layout");
+  expect(await events()).toContainEqual([
+    "save_capture",
+    {
+      token: "token",
+      target: { existing: { id: "dest", replace: "snapshot" } },
+      selection: [{ app: 0, windows: [1] }],
+    },
+  ]);
+  await click("Studio");
+  await page.locator("summary").click();
+  await expect(page.getByText(/Maximized.*-1920/)).toBeVisible();
+  if (process.env.CAPTURE_SCREENSHOT)
+    await page.screenshot({ path: "docs/screenshots/saved.png" });
+  await click("Delete layout");
+  await click("Confirm layout deletion");
+  await expect(page.getByText("No saved layout")).toBeVisible();
+});
+
+test("new capture handles denied access, retry and a name conflict", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 410, height: 640 });
+  await page.addInitScript((data) => {
+    let attempt = 0;
+    Object.assign(window, {
+      isTauri: true,
+      __TAURI_INTERNALS__: {
+        invoke: async (command: string, args: { target: { new: string } }) => {
+          switch (command) {
+            case "health":
+              return [
+                "macOS",
+                false,
+                {
+                  items: [],
+                  prefs: { theme: "Dark", sort: "Modified", view: "Grid" },
+                },
+              ];
+            case "begin_capture":
+              if (!attempt++) throw Error();
+              return [
+                "token",
+                { ...data, access: "Limited", issues: ["Timeout"] },
+              ];
+            case "cancel_capture":
+              return;
+            case "save_capture":
+              if (args.target.new === "Taken")
+                return Promise.reject("Name already in use");
+              return {
+                name: args.target.new,
+                id: "new",
+                description: "",
+                color: "Blue",
+                icon: "Folder",
+                favorite: false,
+                created: 1,
+                modified: 2,
+                layout: { apps: 3, windows: 4, id: "test", captured: 3 },
+              };
+            default:
+              throw Error();
+          }
+        },
+      },
+    });
+  }, fixture());
+  await page.goto("/");
+  const click = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await click("Capture current desktop");
+  await click("Scan again");
+  await expect(page.getByText("Limited access")).toBeVisible();
+  await click("Select all");
+  await click("Review");
+  await expect(page.getByText(/Partial capture/)).toBeVisible();
+  await page.getByLabel("Workspace name").fill("Taken");
+  await click("Save layout");
+  await expect(page.getByRole("alert")).toContainText("Name already in use");
+  await page.getByLabel("Workspace name").fill("Lab");
+  await click("Save layout");
+  await expect(page.getByText("Lab", { exact: true })).toBeVisible();
 });

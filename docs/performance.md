@@ -67,3 +67,20 @@ These cloud measurements include the workspace smoke operations, exclude WebView
 | 500 | 85.85 | 9.19 | 61.48 |
 
 Run `cargo test --locked --no-default-features --manifest-path src-tauri/Cargo.toml --test detection repeated_processing -- --nocapture` for debug filtering, identity grouping, deduplication, display assignment and sorting from scratch 100 times. Each group has two instances and ten windows. Run `pnpm exec vitest run src/detection.test.tsx --reporter=verbose --silent=false` for filtering plus React static markup generation with every row expanded. The JS columns are medians from five runs including assertions and cold-start effects. Times exclude OS messaging, IPC and browser paint. UI tests separately exercise manual refresh and discarded stale results. Desktop tests use controlled windows during the untimed restart and stop the fixture before idle sampling.
+
+## Phase 3
+
+The production web assets total 83,380 gzipped bytes, up 2,053 from Phase 2 (81,327). The 85,000-byte limit and native thresholds are unchanged. Capture runs only on request. A single expiry timer lasts for the preview. Dashboard startup joins summary headers without decoding arrangements.
+
+Run `cargo test --locked --no-default-features --manifest-path src-tauri/Cargo.toml --lib capture_scale -- --nocapture`. These Linux debug medians in milliseconds cover 11 synthetic samples per size, two instances of one app, two displays, one minimized window and no OS or IPC calls. Stages 0–3 follow table order. The SQLite stage includes validation of the workspace name, a new record, JSON checks, a summary and commit in memory. Disk synchronization costs are excluded.
+
+| Windows | Project selection | Serialize | SQLite write | Load and decode |
+| ---: | ---: | ---: | ---: | ---: |
+| 10 | 0.022 | 0.246 | 0.489 | 0.147 |
+| 50 | 0.051 | 0.786 | 0.435 | 0.455 |
+| 100 | 0.081 | 1.065 | 0.307 | 0.637 |
+| 500 | 0.453 | 5.721 | 1.047 | 3.263 |
+
+Reading 1,000 workspace records with snapshots and preferences took 5.60 ms in the same run. This measures Rust dashboard loading alone. Timing variance is most visible at small sizes. Phase 2 measured detection without storage, so there is no earlier snapshot latency baseline.
+
+Five Linux debug smoke samples passed. Launch through exit took 1.614 s on the first run, then 1.259, 1.048, 1.257 and 1.166 s. The median rose from 1.006 s in Phase 2 to 1.257 s. Idle host RSS was 100.9 MiB on the first run and at the median, up from 100.6 MiB. Median CPU remained 0.0%. The first-launch timer includes the new migration on a fresh database and the existing navigation and write checks. Host scheduling and WebView initialization vary across runs. These results warrant monitoring on target devices and do not isolate a cause.

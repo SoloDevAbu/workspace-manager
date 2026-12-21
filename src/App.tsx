@@ -1,3 +1,4 @@
+import { Capture } from "./Capture";
 import { RunningApps } from "./RunningApps";
 import { WorkspaceCard } from "./WorkspaceCard";
 import { useCallback, useEffect, useMemo, useState, useRef } from "react";
@@ -200,6 +201,24 @@ function Shell({ initial }: { initial: State }) {
       y: Math.max(8, Math.min(y, innerHeight - 226)),
     });
   }, []);
+  const [target, capture] = useState<Workspace | null>();
+  const supported = ["Ready · Windows", "Ready · macOS"].includes(
+    initial.status,
+  );
+  const action = supported && (
+    <button disabled={busy} onClick={() => capture(null)}>
+      Capture current desktop
+    </button>
+  );
+  function finish(item?: Workspace) {
+    capture(undefined);
+    if (item) {
+      open(undefined);
+      setItems((prev) => [item, ...prev.filter((w) => w.id !== item.id)]);
+      navigate("All Workspaces");
+      tell(item.layout ? "Layout saved" : "Layout deleted");
+    }
+  }
   const create = (
     <button className="primary" onClick={() => dialog({ mode: "Create" })}>
       <Plus />
@@ -278,12 +297,13 @@ function Shell({ initial }: { initial: State }) {
         }}
       >
         {page === "Running Apps" ? (
-          <RunningApps status={initial.status} />
+          <RunningApps action={action} status={initial.status} />
         ) : (
           <>
             {" "}
             <header>
               <h1>{page}</h1>
+              {!settings && action}
               {!settings && (items.length > 0 || favorites) && create}
             </header>
             {error && !modal && <p role="alert">{error}</p>}
@@ -387,6 +407,17 @@ function Shell({ initial }: { initial: State }) {
           ref={menuRef}
           style={{ top: menu.y, left: menu.x }}
         >
+          {supported && (
+            <button
+              disabled={busy}
+              onClick={() => {
+                popup(undefined);
+                capture(menu.item);
+              }}
+            >
+              {menu.item.layout ? "Update layout" : "Capture"}
+            </button>
+          )}
           {(["Details", "Edit", "Duplicate", "Delete"] as const).map((mode) => (
             <button
               key={mode}
@@ -403,9 +434,11 @@ function Shell({ initial }: { initial: State }) {
           ))}
         </div>
       )}
+      {target !== undefined && <Capture item={target} finish={finish} />}
       {modal && (
         <WorkspaceDialog
           modal={modal}
+          finish={finish}
           items={items}
           submit={change}
           close={() => dialog()}

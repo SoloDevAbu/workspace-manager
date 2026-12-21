@@ -17,40 +17,100 @@ import {
 } from "./detection";
 import "./running.css";
 
-function rect(value: Rect | null) {
+export type PickRows = {
+  chosen: Set<object>;
+  set: (next: Set<object>) => void;
+};
+export const rows = (a: Application) =>
+  a.windows.length ? a.windows : [a.pids];
+export function CheckRows({
+  pick,
+  values,
+  label,
+}: {
+  pick: PickRows;
+  values: object[];
+  label: string;
+}) {
+  const { chosen, set } = pick;
+  const all = values.every((v) => chosen.has(v));
+  return (
+    <input
+      type="checkbox"
+      aria-label={label}
+      checked={all}
+      ref={(el) => {
+        if (el) el.indeterminate = !all && values.some((v) => chosen.has(v));
+      }}
+      onChange={() => {
+        const next = new Set(chosen);
+        for (const v of values)
+          if (all) next.delete(v);
+          else next.add(v);
+        set(next);
+      }}
+    />
+  );
+}
+export function rect(value: Rect | null) {
   return value
     ? `${value.width} × ${value.height} at (${value.x}, ${value.y})`
     : "Bounds unavailable";
 }
-function count(n: number, label: string) {
+export function count(n: number, label: string) {
   return n + " " + label + (n === 1 ? "" : "s");
 }
-export function AppRow({ app, expand }: { app: Application; expand: boolean }) {
+export function AppRow({
+  app,
+  expand,
+  pick,
+}: {
+  pick?: PickRows;
+  app: Application;
+  expand: boolean;
+}) {
   const [open, set] = useState(expand);
   return (
     <section className="appRow">
-      <button
-        className="appSummary"
-        aria-expanded={open}
-        onClick={() => set(!open)}
-      >
-        <span className="appIcon">
-          <AppWindow />
-        </span>
-        <span className="appLabel">
-          <strong>{app.name || "Unknown application"}</strong>
-          <small>
-            {app.identity ?? "Identity unavailable"} · PID {app.pids.join(", ")}
-          </small>
-        </span>
-        <small>{count(app.windows.length, "window")}</small>
-        <ChevronDown />
-      </button>
+      <div className="groupHeading">
+        {pick && (
+          <CheckRows
+            pick={pick}
+            values={rows(app)}
+            label={"Select " + (app.name || "application")}
+          />
+        )}
+        <button
+          className="appSummary"
+          aria-expanded={open}
+          onClick={() => set(!open)}
+        >
+          <span className="appIcon">
+            <AppWindow />
+          </span>
+          <span className="appLabel">
+            <strong>{app.name || "Unknown application"}</strong>
+            <small>
+              {app.identity ?? "Identity unavailable"} · PID{" "}
+              {app.pids.join(", ")}
+            </small>
+          </span>
+          <small>{count(app.windows.length, "window")}</small>
+          <ChevronDown />
+        </button>
+      </div>
       {open &&
         (app.windows.length ? (
           app.windows.map((w, i) => (
             <div className="windowRow" key={i}>
               <div>
+                {pick && (
+                  <CheckRows
+                    pick={pick}
+                    values={[w]}
+                    label={"Select " + (w.title || "window " + (i + 1))}
+                  />
+                )}{" "}
                 <strong>{w.title || "Title unavailable"}</strong>
                 <p>
                   PID {w.pid} · {w.state ?? "State unknown"}
@@ -78,7 +138,7 @@ export function AppRow({ app, expand }: { app: Application; expand: boolean }) {
     </section>
   );
 }
-function Results({ report }: { report: Report }) {
+export function Results({ report, pick }: { pick?: PickRows; report: Report }) {
   const [query, search] = useState("");
   const [state, filter] = useState("");
   const [request, message] = useState("");
@@ -175,6 +235,7 @@ function Results({ report }: { report: Report }) {
         <AppRow
           key={app.pids[0] + ":" + !!(query || state)}
           app={app}
+          pick={pick}
           expand={!!(query || state)}
         />
       ))}
@@ -189,7 +250,13 @@ function Results({ report }: { report: Report }) {
   );
 }
 
-export function RunningApps({ status }: { status: string }) {
+export function RunningApps({
+  status,
+  action,
+}: {
+  action?: React.ReactNode;
+  status: string;
+}) {
   const supported = status === "Ready · Windows" || status === "Ready · macOS";
   const [version, refresh] = useState(0);
   const [result, set] = useState<Report | "error">();
@@ -212,6 +279,7 @@ export function RunningApps({ status }: { status: string }) {
     <div className="running">
       <header>
         <h1>Running Apps</h1>
+        {action}
         {supported && (
           <button
             className="primary"

@@ -92,3 +92,97 @@ pub async fn request_accessibility(window: tauri::WebviewWindow) -> Result<()> {
         .await
         .map_err(|_| "Request interrupted")?
 }
+
+use uuid::Uuid;
+use workspace_manager::{
+    capture::{self, Selection, Session, Target},
+    workspace::Workspace,
+};
+static PREVIEW: Mutex<Option<Session>> = Mutex::new(None);
+
+#[tauri::command]
+pub async fn begin_capture(window: tauri::WebviewWindow) -> Result<(Uuid, Report)> {
+    if window.label() != "main" {
+        return Err("Unknown window");
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut slot = PREVIEW.try_lock().map_err(|_| "Capture busy")?;
+        *slot = None;
+        let report = inspect(window)?;
+        #[cfg(debug_assertions)]
+        let report = if super::smoke_mode() {
+            let pid = std::env::var("WM_PROBE_PID")
+                .ok()
+                .and_then(|s| s.parse::<u32>().ok())
+                .ok_or("Missing fixture")?;
+            let mut isolated = report;
+            isolated.apps.retain(|a| a.pids.contains(&pid));
+            for a in &mut isolated.apps {
+                a.windows.retain(|w| w.pid == pid);
+                a.pids.retain(|p| *p == pid);
+            }
+            // Persist only geometry referenced by the controlled windows.
+            let mut screens = Vec::new();
+            for w in isolated.apps.iter_mut().flat_map(|a| &mut a.windows) {
+                if let Some(index) = w.display {
+                    let local = screens.iter().position(|i| *i == index).unwrap_or_else(|| {
+                        screens.push(index);
+                        screens.len() - 1
+                    });
+                    w.display = Some(local);
+                }
+            }
+            isolated.displays = screens
+                .into_iter()
+                .map(|i| isolated.displays[i].clone())
+                .collect();
+            isolated.issues.clear();
+            isolated
+        } else {
+            report
+        };
+        let session = Session::new(report.clone())?;
+        let token = session.token;
+        *slot = Some(session);
+        Ok((token, report))
+    })
+    .await
+    .map_err(|_| "Capture interrupted")?
+}
+#[tauri::command]
+pub async fn cancel_capture(window: tauri::WebviewWindow, token: Uuid) -> Result<()> {
+    if window.label() != "main" {
+        return Err("Unknown window");
+    }
+    let mut slot = PREVIEW.try_lock().map_err(|_| "Capture busy")?;
+    if slot.as_ref().is_some_and(|s| s.token == token) {
+        *slot = None
+    }
+    Ok(())
+}
+#[tauri::command]
+pub async fn save_capture(
+    window: tauri::WebviewWindow,
+    token: Uuid,
+    selection: Vec<Selection>,
+    target: Target,
+) -> Result<Workspace> {
+    super::with_db(window, move |db| {
+        let mut slot = PREVIEW.try_lock().map_err(|_| "Capture busy")?;
+        let item = slot
+            .as_mut()
+            .ok_or("Scan again")?
+            .save(db, token, &selection, target)?;
+        *slot = None;
+        Ok(item)
+    })
+    .await
+}
+#[tauri::command]
+pub async fn load_layout(window: tauri::WebviewWindow, key: Uuid) -> Result<capture::Layout> {
+    super::with_db(window, move |db| capture::load(db, key)).await
+}
+#[tauri::command]
+pub async fn clear_layout(window: tauri::WebviewWindow, id: Uuid, key: Uuid) -> Result<Workspace> {
+    super::with_db(window, move |db| capture::clear(db, id, key)).await
+}

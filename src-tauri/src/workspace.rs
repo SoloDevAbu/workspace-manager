@@ -53,6 +53,7 @@ pub struct Workspace {
     pub data: Draft,
     pub created: i64,
     pub modified: i64,
+    pub layout: Option<crate::capture::Summary>,
 }
 
 #[derive(Deserialize)]
@@ -116,10 +117,19 @@ fn read(row: &Row) -> rusqlite::Result<Workspace> {
         .map_err(|_| rusqlite::Error::InvalidQuery)?,
         created: row.get(6)?,
         modified: row.get(7)?,
+        layout: match row.get::<_, Option<String>>(8)? {
+            Some(key) => Some(crate::capture::Summary {
+                id: key.parse().map_err(|_| rusqlite::Error::InvalidQuery)?,
+                captured: row.get(9)?,
+                apps: row.get(10)?,
+                windows: row.get(11)?,
+            }),
+            None => None,
+        },
     })
 }
 const SELECT: &str =
-    "SELECT id,name,description,icon,color,favorite,created,modified FROM workspaces";
+    "SELECT id,name,description,icon,color,favorite,created,modified,snapshot,captured,apps,windows FROM workspaces LEFT JOIN snapshots ON workspace=id";
 
 pub fn load(db: &Connection) -> Result<Dashboard> {
     let mut prefs = Preferences {
@@ -159,24 +169,35 @@ pub fn load(db: &Connection) -> Result<Dashboard> {
 }
 
 pub fn apply(db: &mut Connection, change: Change) -> Result<Option<Workspace>> {
-    use Change::*;
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|_| STORAGE)?;
+    let result = apply_in(&tx, change)?;
+    tx.commit().map_err(|_| STORAGE)?;
+    Ok(result)
+}
+pub(crate) fn now() -> Result<i64> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| STORAGE)?
         .as_millis() as i64;
-    let existing = |id: Uuid| {
-        tx.query_row(&format!("{SELECT} WHERE id=?1"), [id.to_string()], read)
-            .map_err(|e| {
-                if matches!(e, rusqlite::Error::QueryReturnedNoRows) {
-                    MISSING
-                } else {
-                    STORAGE
-                }
-            })
-    };
+    Ok(now)
+}
+pub(crate) fn existing(tx: &Connection, id: Uuid) -> Result<Workspace> {
+    tx.query_row(&format!("{SELECT} WHERE id=?1"), [id.to_string()], read)
+        .map_err(|e| {
+            if matches!(e, rusqlite::Error::QueryReturnedNoRows) {
+                MISSING
+            } else {
+                STORAGE
+            }
+        })
+}
+pub(crate) fn apply_in(tx: &Connection, change: Change) -> Result<Option<Workspace>> {
+    use Change::*;
+    let now = now()?;
+    let existing = |id| existing(tx, id);
+    let mut duplicate = None;
     let taken = |name: &str, id: Uuid| {
         tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM workspaces WHERE name_key=? AND id<>?)",
@@ -190,6 +211,7 @@ pub fn apply(db: &mut Connection, change: Change) -> Result<Option<Workspace>> {
         data,
         created: now,
         modified: now,
+        layout: None,
     };
     let mut item = match change {
         Delete { id } => {
@@ -200,11 +222,11 @@ pub fn apply(db: &mut Connection, change: Change) -> Result<Option<Workspace>> {
             {
                 return Err(MISSING);
             }
-            tx.commit().map_err(|_| STORAGE)?;
             return Ok(None);
         }
         Create { data } => new(data.validate()?),
         Duplicate { id } => {
+            duplicate = Some(id);
             let source = existing(id)?.data;
             let mut copy = new(source.clone());
             for index in 1.. {
@@ -244,6 +266,9 @@ pub fn apply(db: &mut Connection, change: Change) -> Result<Option<Workspace>> {
  VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,name_key=excluded.name_key,
  description=excluded.description,icon=excluded.icon,color=excluded.color,favorite=excluded.favorite,modified=excluded.modified",
  params![item.id.to_string(),d.name,d.name.to_lowercase(),d.description,d.icon,d.color,d.favorite,item.created,item.modified]).map_err(|_|STORAGE)?;
-    tx.commit().map_err(|_| STORAGE)?;
+    if let Some(id) = duplicate {
+        crate::capture::duplicate(tx, id, item.id)?;
+        item = existing(item.id)?;
+    }
     Ok(Some(item))
 }

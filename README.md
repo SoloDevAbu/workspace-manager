@@ -4,13 +4,13 @@ Workspace Manager is a local-first desktop app for Windows x64 and Apple Silicon
 
 Manage local workspace records from All Workspaces. Create a workspace, choose its icon and color, and give it an optional description. Click a card to see details, use the star to toggle a favorite, or open the actions menu to edit, duplicate or delete. Keyboard users can tab to actions and use Enter and Escape.
 
-Search checks names and descriptions. Favorites filters the library. Sort by name (natural ascending), creation or modification (newest first). Settings remembers theme, layout and sorting. The native app uses SQLite offline. Browser preview keeps its own local test records. Capture, application launching and restoration remain future work.
+Search checks names and descriptions. Favorites filters the library. Sort by name (natural ascending), creation or modification (newest first). Settings remembers theme, layout and sorting. The native app uses SQLite offline. Browser preview keeps its own local test records. Application launching and restoration remain future work.
 
 ![Light dashboard with temporary browser test records](docs/screenshots/grid.png)
 
 ## Running Apps
 
-Open **Running Apps** in the Windows or macOS desktop application for a one-time inspection. Expand an app, search by title, app name, identity or PID, filter by state and use Refresh to recheck. Leaving the page discards the results. Nothing is attached to a saved workspace.
+Open **Running Apps** in the Windows or macOS desktop application for a one-time inspection. Expand an app, search by title, app name, identity or PID, filter by state and use Refresh to recheck. Leaving the page discards the results. Ordinary detection stays in memory.
 
 On macOS, limited mode lists regular apps and available on-screen window geometry. To inspect titles, minimized windows and fullscreen state, choose **Request Accessibility access**, review Workspace Manager in System Settings → Privacy & Security → Accessibility, then refresh. Screen Recording is unnecessary. Browser preview has no desktop access.
 
@@ -26,3 +26,13 @@ With [native prerequisites](docs/development.md) installed, run `pnpm install --
 - [Performance](docs/performance.md)
 - [Roadmap](docs/roadmap.md)
 - [Engineering rules](AGENTS.md)
+
+## Capture a desktop
+
+Choose **Capture current desktop** on the dashboard or in Running Apps to create a workspace. To use an existing workspace, open its actions menu and choose **Capture** or **Update layout**. Expand an app to choose individual windows. A group checkbox affects matching rows, while **Select all** and **Deselect all** affect the whole scan. Review the selection and any partial results, then save. Cancel leaves the previous arrangement intact.
+
+The preview reflects the instant you scanned. If an app closes or a screen changes, cancel and start again to include those changes. Open workspace details to inspect or delete the layout. Duplicating a workspace gives it an independent copy. Only one arrangement is retained per workspace.
+
+Selected application identities (including available Windows executable paths), window placements and display geometry are stored in local, unencrypted SQLite. Window titles are for selection only. The app never records window contents. Browser preview cannot capture a desktop. Launching and restoration remain future work.
+
+![Synthetic desktop selection](docs/screenshots/capture.png)
