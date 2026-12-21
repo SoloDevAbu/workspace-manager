@@ -271,6 +271,7 @@ pub const CANCELLED: &str = "Cancelled";
 pub const TIMEOUT: &str = "Timed out waiting for a window";
 
 pub trait Operations: Sized {
+    fn refresh_inventory(&self) {}
     fn fixture_owner(&self, _pid: u32, _path: &str) -> bool {
         false
     }
@@ -316,5 +317,64 @@ impl Operations for Desktop {
         _: &dyn Fn() -> bool,
     ) -> Result<()> {
         Err(UNSUPPORTED)
+    }
+}
+
+pub fn is_code(path: &str) -> bool {
+    #[cfg(windows)]
+    return std::env::var_os("ProgramFiles").is_some_and(|root| {
+        std::path::PathBuf::from(root).join(r"Microsoft VS Code\Code.exe")
+            == std::path::Path::new(path)
+    });
+    #[cfg(not(windows))]
+    {
+        path == "/Applications/Visual Studio Code.app"
+    }
+}
+#[cfg(target_os = "macos")]
+pub use macos::open_resource;
+#[cfg(windows)]
+pub use windows::{fixed_drive, open_resource};
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn open_resource(
+    _: &crate::resources::Resource,
+    _: Option<&str>,
+    _: &dyn Fn() -> bool,
+) -> Result<&'static str> {
+    Err(UNSUPPORTED)
+}
+
+pub fn app_key(r: &crate::resources::Resource) -> Option<String> {
+    use crate::resources::Kind::*;
+    if r.kind == Project || r.code {
+        #[cfg(windows)]
+        {
+            return Some(
+                std::path::PathBuf::from(std::env::var_os("ProgramFiles")?)
+                    .join(r"Microsoft VS Code\Code.exe")
+                    .to_str()?
+                    .to_string(),
+            );
+        }
+        #[cfg(not(windows))]
+        {
+            return Some("com.microsoft.VSCode".into());
+        }
+    }
+    if r.kind != Application {
+        return None;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_foundation::{NSBundle, NSString};
+        Some(
+            NSBundle::bundleWithPath(&NSString::from_str(&r.target))?
+                .bundleIdentifier()?
+                .to_string(),
+        )
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Some(r.target.clone())
     }
 }

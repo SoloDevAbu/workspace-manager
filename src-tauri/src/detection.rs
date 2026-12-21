@@ -284,10 +284,54 @@ fn cancellation_belongs_to_one_operation() {
     runs.cancel(b);
     assert!(flag.load(Ordering::Acquire));
 }
+use std::{collections::HashSet, time::Instant};
+use workspace_manager::{platform, resources};
+struct Consent {
+    token: Uuid,
+    digest: String,
+    created: Instant,
+    completed: Option<(Outcome, HashSet<String>)>,
+}
+static CONSENT: Mutex<Option<Consent>> = Mutex::new(None);
+fn remember(
+    token: Uuid,
+    digest: String,
+    completed: Option<(Outcome, HashSet<String>)>,
+) -> Result<()> {
+    *CONSENT.lock().map_err(|_| "Restore interrupted")? = Some(Consent {
+        token,
+        digest,
+        created: Instant::now(),
+        completed,
+    });
+    Ok(())
+}
+fn consume(allow: Option<Uuid>, digest: &str) -> Result<Option<Consent>> {
+    Ok(CONSENT
+        .lock()
+        .map_err(|_| "Restore interrupted")?
+        .take()
+        .filter(|c| {
+            Some(c.token) == allow
+                && c.digest == digest
+                && c.created.elapsed() < Duration::from_secs(120)
+        }))
+}
+#[test]
+fn resource_approval_is_single_use_and_bound_to_config() {
+    let id = Uuid::new_v4();
+    remember(id, "a".into(), None).unwrap();
+    assert!(consume(Some(id), "b").unwrap().is_none());
+    assert!(consume(Some(id), "a").unwrap().is_none());
+    remember(id, "a".into(), Some((Outcome::default(), HashSet::new()))).unwrap();
+    assert!(consume(Some(id), "a").unwrap().unwrap().completed.is_some());
+    assert!(consume(Some(id), "a").unwrap().is_none());
+}
 #[tauri::command]
 pub async fn restore_layout(
     window: tauri::WebviewWindow,
-    key: Uuid,
+    key: Option<Uuid>,
+    workspace: Option<Uuid>,
     allow: Option<Uuid>,
     mapping: Option<monitors::Overrides>,
     run: Uuid,
@@ -297,30 +341,118 @@ pub async fn restore_layout(
     }
     let flag = RUNS.lock().map_err(|_| "Restore interrupted")?.begin(run)?;
     let guard = Guard;
-    let deadline = std::time::Instant::now() + Duration::from_secs(45);
-    let snapshot = super::with_db(window.clone(), move |db| restore::read(db, key)).await?;
+    let deadline = Instant::now() + Duration::from_secs(45);
+    let (mut snapshot, list) = super::with_db(window.clone(), move |db| {
+        let list = if let Some(id) = workspace {
+            if let Some(k) = key {
+                let owner: String = db
+                    .query_row(
+                        "SELECT workspace FROM snapshots WHERE snapshot=?",
+                        [k.to_string()],
+                        |r| r.get(0),
+                    )
+                    .map_err(|_| "Layout unavailable")?;
+                if owner != id.to_string() {
+                    return Err("Layout changed");
+                }
+            }
+            resources::read(db, id)?
+        } else {
+            vec![]
+        };
+        Ok((key.map(|k| restore::read(db, k)).transpose()?, list))
+    })
+    .await?;
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = guard;
         let _scan = ACTIVE
             .try_lock()
             .map_err(|_| "Scan in progress. Retry shortly.")?;
-        let seed = prepare(&window)?;
         let fixture = if super::smoke_mode() {
             Some(std::env::var("WM_RESTORE_FIXTURE").map_err(|_| "Missing test fixture")?)
         } else {
             None
         };
-        let start = std::time::Instant::now();
-        let stop = || flag.load(Ordering::Acquire) || std::time::Instant::now() >= deadline;
-        let result = restore::execute(
-            snapshot,
-            seed,
-            allow,
-            fixture.as_deref(),
-            &stop,
-            mapping,
-            &|| inventory(&window),
-        );
+        let start = Instant::now();
+        let stop = || flag.load(Ordering::Acquire) || Instant::now() >= deadline;
+        let items = resources::plan(&list);
+        let mut manual = Outcome::default();
+        let mut requested = HashSet::new();
+        let mut fingerprint = None;
+        if !items.is_empty() {
+            let digest = platform::fingerprint(
+                &serde_json::to_string(&(workspace, key, &list))
+                    .map_err(|_| "Configuration unavailable")?,
+            );
+            let consent = consume(allow, &digest)?;
+            let Some(consent) = consent else {
+                let preview = resources::review(&items);
+                remember(preview.confirm.ok_or("Review unavailable")?, digest, None)?;
+                return Ok(preview);
+            };
+            fingerprint = Some(digest);
+            if let Some(previous) = consent.completed {
+                (manual, requested) = previous
+            } else {
+                manual = resources::execute(&items, &stop, |r| {
+                    if fixture.as_ref().is_some_and(|path| {
+                        r.kind != resources::Kind::Application || path != &r.target
+                    }) {
+                        return Err(platform::BLOCKED);
+                    }
+                    let app = platform::app_key(r);
+                    if app.as_ref().is_some_and(|id| requested.contains(id))
+                        && r.kind == resources::Kind::Application
+                        && r.directory.is_empty()
+                        && !r.new_window
+                    {
+                        return Ok("Already requested");
+                    }
+                    let message = platform::open_resource(r, fixture.as_deref(), &stop)?;
+                    if let Some(id) = app {
+                        requested.insert(id);
+                    }
+                    Ok(message)
+                });
+            }
+        }
+        let Some(mut layout) = snapshot.take() else {
+            if items.is_empty() {
+                manual.rows.push("No enabled resources".into())
+            }
+            return Ok(manual);
+        };
+        layout.requested = requested.clone();
+        let result = prepare(&window).and_then(|seed| {
+            restore::execute(
+                layout,
+                seed,
+                allow,
+                fixture.as_deref(),
+                &stop,
+                mapping,
+                &|| inventory(&window),
+            )
+        });
+        let result = if let Some(digest) = fingerprint {
+            match result {
+                Ok(mut out) => {
+                    out.rows.splice(0..0, manual.rows.iter().cloned());
+                    out.failed += manual.failed;
+                    out.launched += manual.launched;
+                    if let Some(token) = out.confirm {
+                        remember(token, digest, Some((manual, requested)))?
+                    }
+                    Ok(out)
+                }
+                Err(e) => {
+                    manual.issue("Layout", e);
+                    Ok(manual)
+                }
+            }
+        } else {
+            result
+        };
         if super::smoke_mode() {
             match &result {
                 Ok(out) => println!(

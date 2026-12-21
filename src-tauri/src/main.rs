@@ -104,6 +104,9 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             health,
+            get_resources,
+            save_resources,
+            choose_resource,
             detection::detect_running,
             detection::restore_layout,
             detection::cancel_restore,
@@ -119,4 +122,40 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("Unable to start Workspace Manager");
+}
+
+use workspace_manager::resources::{self, Kind, Resource};
+#[tauri::command]
+async fn get_resources(
+    window: tauri::WebviewWindow,
+    id: uuid::Uuid,
+) -> Result<(Vec<Resource>, Vec<usize>)> {
+    let items = with_db(window, move |db| resources::read(db, id)).await?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let missing = items
+            .iter()
+            .enumerate()
+            .filter_map(|(i, r)| r.available().err().map(|_| i))
+            .collect();
+        (items, missing)
+    })
+    .await
+    .map_err(|_| "Unable to check resources")
+}
+#[tauri::command]
+async fn save_resources(
+    window: tauri::WebviewWindow,
+    id: uuid::Uuid,
+    items: Vec<Resource>,
+) -> Result<Workspace> {
+    with_db(window, move |db| resources::save(db, id, &items)).await
+}
+#[tauri::command]
+async fn choose_resource(window: tauri::WebviewWindow, kind: Kind) -> Result<Option<String>> {
+    if window.label() != "main" || smoke_mode() {
+        return Err("Picker unavailable");
+    }
+    tauri::async_runtime::spawn_blocking(move || resources::choose(kind))
+        .await
+        .map_err(|_| "Picker unavailable")?
 }

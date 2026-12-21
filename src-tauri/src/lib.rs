@@ -1,4 +1,5 @@
 pub mod capture;
 pub mod database;
 pub mod platform;
+pub mod resources;
 pub mod workspace;

@@ -1,3 +1,6 @@
+import { Resources } from "./Resources";
+import { Restore } from "./Restore";
+import { nativeDesktop } from "./native";
 import { Saved } from "./Capture";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -47,7 +50,7 @@ export function WorkspaceDialog({
   error,
 }: {
   modal: Modal;
-  finish: (w?: Workspace) => void;
+  finish: (w?: Workspace, resources?: boolean) => void;
   items: Workspace[];
   close: () => void;
   submit: (change: Change) => void;
@@ -124,6 +127,10 @@ export function WorkspaceDialog({
               {new Date(w.created).toLocaleString()}
             </p>
 
+            {nativeDesktop() && (
+              <Resources item={w} finish={(item) => finish(item, true)} />
+            )}
+            {!w.layout && <Restore item={w} />}
             {w.layout && <Saved item={w} finish={finish} />}
             <p>Modified {new Date(w.modified).toLocaleString()}</p>
           </>

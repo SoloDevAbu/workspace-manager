@@ -582,3 +582,95 @@ impl Operations for Desktop {
         Err(FAILED)
     }
 }
+
+pub fn open_resource(
+    r: &crate::resources::Resource,
+    fixture: Option<&str>,
+    stop: &dyn Fn() -> bool,
+) -> Result<&'static str> {
+    use crate::resources::Kind::*;
+    use objc2_foundation::NSArray;
+    let t = &r.target;
+    let ws = NSWorkspace::sharedWorkspace();
+    if stop() {
+        return Err(CANCELLED);
+    }
+    let file = |s: &str| NSURL::fileURLWithPath(&NSString::from_str(s));
+    if matches!(r.kind, Website | Folder) {
+        let target = if r.kind == Website {
+            NSURL::URLWithString(&NSString::from_str(
+                url::Url::parse(t).map_err(|_| BLOCKED)?.as_str(),
+            ))
+            .ok_or(BLOCKED)?
+        } else {
+            file(t)
+        };
+        return ws
+            .openURL(&target)
+            .then_some("Open requested")
+            .ok_or(BLOCKED);
+    }
+    let path = match r.kind {
+        Application => t.as_str(),
+        Terminal => "/System/Applications/Utilities/Terminal.app",
+        File if !r.code => "/System/Applications/TextEdit.app",
+        _ => "/Applications/Visual Studio Code.app",
+    };
+    let p = Path::new(path);
+    if fixture.is_none()
+        && !p.starts_with("/Applications")
+        && !p.starts_with("/System/Applications")
+    {
+        return Err(BLOCKED);
+    }
+    let url = file(path);
+    let bundle = NSBundle::bundleWithURL(&url).ok_or(BLOCKED)?;
+    let id = bundle.bundleIdentifier().ok_or(BLOCKED)?;
+    if bundle.executableURL().is_none() || p.canonicalize().map_err(|_| BLOCKED)? != p {
+        return Err(BLOCKED);
+    }
+    if fixture.is_none() {
+        let matches = ws.URLsForApplicationsWithBundleIdentifier(&id);
+        if matches.len() != 1 || matches.objectAtIndex(0).path() != url.path() {
+            return Err(BLOCKED);
+        }
+    }
+    if is_code(path) && id.to_string() != "com.microsoft.VSCode" {
+        return Err(BLOCKED);
+    }
+    let config = NSWorkspaceOpenConfiguration::configuration();
+    config.setActivates(false);
+    config.setPromptsUserIfNeeded(false);
+    config.setCreatesNewApplicationInstance(false);
+    if stop() {
+        return Err(CANCELLED);
+    }
+    if r.new_window {
+        config.setArguments(&NSArray::from_retained_slice(&[NSString::from_str(
+            "--new-window",
+        )]))
+    }
+    if r.kind == Application && r.directory.is_empty() {
+        let apps = NSRunningApplication::runningApplicationsWithBundleIdentifier(&id);
+        if !apps.is_empty() {
+            if apps.objectAtIndex(0).bundleURL().and_then(|v| v.path()) != url.path() {
+                return Err(BLOCKED);
+            }
+            return Ok("Already running");
+        }
+        ws.openApplicationAtURL_configuration_completionHandler(&url, &config, None);
+    } else {
+        let doc = file(if r.kind == Application {
+            &r.directory
+        } else {
+            t
+        });
+        ws.openURLs_withApplicationAtURL_configuration_completionHandler(
+            &NSArray::from_retained_slice(&[doc]),
+            &url,
+            &config,
+            None,
+        );
+    }
+    Ok("Open requested")
+}

@@ -14,6 +14,8 @@ pub struct Snapshot {
     key: Uuid,
     layout: Layout,
     paths: Paths,
+    // Transient ownership of launches submitted before snapshot placement.
+    pub requested: HashSet<String>,
 }
 
 fn valid_rect(b: Rect) -> bool {
@@ -136,7 +138,12 @@ pub fn read(db: &Connection, key: Uuid) -> Result<Snapshot> {
     {
         return Err(INVALID_LAYOUT);
     }
-    Ok(Snapshot { key, layout, paths })
+    Ok(Snapshot {
+        key,
+        layout,
+        paths,
+        requested: HashSet::new(),
+    })
 }
 
 #[derive(Default, Clone)]
@@ -291,9 +298,10 @@ pub struct Outcome {
     pub restored: usize,
     pub launched: usize,
     pub confirm: Option<Uuid>,
+    pub review: bool,
 }
 impl Outcome {
-    fn issue(&mut self, name: &str, reason: &str) {
+    pub fn issue(&mut self, name: &str, reason: &str) {
         self.failed += 1;
         self.rows.push(format!("{name} · {reason}"))
     }
@@ -377,12 +385,33 @@ fn run(
             }
         };
         let missing = pids.is_empty();
-        if missing && !allowed {
+        let requested = snapshot.requested.contains(key);
+        if missing && !allowed && !requested {
             pending.insert(key.to_string());
             out.issue(name, "Launch requires approval");
             continue;
         }
-        let live = if missing {
+        let live = if requested && (missing || !a.windows.is_empty()) {
+            // An asynchronous resource open already owns this launch. Never
+            // start a second instance while its windows are appearing.
+            let current = if missing {
+                Vec::new()
+            } else {
+                desktop.windows(&pids).unwrap_or_default()
+            };
+            if current.is_empty() {
+                desktop.refresh_inventory();
+                wait_for(
+                    &desktop,
+                    key,
+                    a.windows.is_empty(),
+                    stop,
+                    Duration::from_secs(5),
+                )
+            } else {
+                Ok(current)
+            }
+        } else if missing {
             if stop() {
                 out.issue(name, CANCELLED);
                 break;
@@ -406,7 +435,7 @@ fn run(
                 continue;
             }
         };
-        if missing {
+        if missing && !requested {
             out.launched += 1;
             out.rows.push(format!("{name} · Launched"))
         }
@@ -655,6 +684,7 @@ mod tests {
         Snapshot {
             key: Uuid::new_v4(),
             paths: Paths::new(),
+            requested: HashSet::new(),
             layout: Layout {
                 os: "macOS".into(),
                 units: "pt".into(),

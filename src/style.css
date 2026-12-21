@@ -610,3 +610,38 @@ dialog.restore {
 .restore footer {
   margin-bottom: 0;
 }
+.resources {
+  width: min(550px, 96vw);
+}
+.resources fieldset,
+.resources section {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.resources header {
+  border-bottom: 1px solid var(--line);
+}
+.resources header button:first-of-type {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  justify-content: start;
+  color: var(--ink);
+}
+.resources span {
+  min-width: 0;
+}
+.resources small {
+  display: block;
+}
+.resources button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.resources select {
+  color: var(--accent);
+}
+.resources footer {
+  margin-top: 18px;
+}

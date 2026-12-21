@@ -78,7 +78,12 @@ function Shell({ initial }: { initial: State }) {
   const [query, search] = useState("");
   const [limit, show] = useState(48);
   const [modal, open] = useState<Modal>();
-  const [menu, popup] = useState<{ item: Workspace; x: number; y: number }>();
+  const [menu, popup] = useState<{
+    item: Workspace;
+    x: number;
+    y: number;
+    top?: number;
+  }>();
   const [busy, lock] = useState(false);
   const [error, warn] = useState("");
   const [notice, tell] = useState("");
@@ -196,6 +201,7 @@ function Shell({ initial }: { initial: State }) {
   }
   const more = useCallback((item: Workspace, x: number, y: number) => {
     popup({
+      top: trigger.current?.closest("main")?.scrollTop,
       item,
       x: Math.max(8, Math.min(x, innerWidth - 192)),
       y: Math.max(8, Math.min(y, innerHeight - 226)),
@@ -210,13 +216,19 @@ function Shell({ initial }: { initial: State }) {
       Capture current desktop
     </button>
   );
-  function finish(item?: Workspace) {
+  function finish(item?: Workspace, resources = false) {
     capture(undefined);
     if (item) {
       open(undefined);
       setItems((prev) => [item, ...prev.filter((w) => w.id !== item.id)]);
       navigate("All Workspaces");
-      tell(item.layout ? "Layout saved" : "Layout deleted");
+      tell(
+        resources
+          ? "Resources saved"
+          : item.layout
+            ? "Layout saved"
+            : "Layout deleted",
+      );
     }
   }
   const create = (
@@ -292,8 +304,8 @@ function Shell({ initial }: { initial: State }) {
         </small>
       </aside>
       <main
-        onScroll={() => {
-          if (menu) popup(undefined);
+        onScroll={(e) => {
+          if (menu && e.currentTarget.scrollTop !== menu.top) popup(undefined);
         }}
       >
         {page === "Running Apps" ? (

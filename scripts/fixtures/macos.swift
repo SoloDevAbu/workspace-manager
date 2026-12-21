@@ -14,11 +14,21 @@ let windows = [60, 440].map { x in
              styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
 }
 let first = windows[0]
+first.isRestorable = false
 first.title = "Detection fixture"
 first.orderFrontRegardless()
-let original = first.frame
+// Compare every relaunch to the actual pre-move frame of the captured
+// window, independent of any fresh AppKit placement in a new process.
+var original = first.frame
+let baseline = marker("original-frame")
 var moved = false
 func moveFixture() {
+    if exists("original-frame") {
+        original = try! JSONDecoder().decode(CGRect.self, from: Data(contentsOf: baseline))
+    } else {
+        original = first.frame
+        try! JSONEncoder().encode(original).write(to: baseline, options: .atomic)
+    }
     windows[1].isReleasedWhenClosed = false
     windows[1].close()
     first.setFrame(NSRect(x: 220, y: 165, width: 420, height: 290), display: true)
@@ -34,7 +44,11 @@ Timer.scheduledTimer(withTimeInterval: 0.06, repeats: true) { _ in
     if exists("quit") { app.terminate(nil) }
     if !moved && exists("move") { moveFixture() }
     if moved && exists("check") {
-        mark("verified", first.frame == original ? "yes" : "no")
+        let actual = first.frame
+        // Only report absolute deviations of this hard-coded fixture.
+        let errors = [actual.minX - original.minX, actual.minY - original.minY,
+                      actual.width - original.width, actual.height - original.height]
+        mark("verified", actual == original ? "yes" : "fixture differences " + errors.map { String(Double(abs($0))) }.joined(separator: ","))
         app.terminate(nil)
     }
 }

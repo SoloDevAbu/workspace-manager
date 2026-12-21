@@ -243,7 +243,21 @@ impl<'a> Plan<'a> {
         {
             return Ok(Some(b));
         }
-        Ok(Some(geometry::fit(b, from, dest)))
+        let fitted = geometry::fit(b, from, dest);
+        // A changing Dock can shift the usable edge by a few points during
+        // launch. If the saved frame is still fully usable and verification
+        // accepts either target, keep the exact frame on the same surface.
+        if source.is_some_and(|i| self.saved[i].bounds == d.bounds)
+            && dest == work
+            && crate::platform::close(b, fitted)
+            && b.x >= work.x
+            && b.y >= work.y
+            && b.x + b.width <= work.x + work.width
+            && b.y + b.height <= work.y + work.height
+        {
+            return Ok(Some(b));
+        }
+        Ok(Some(fitted))
     }
 }
 
