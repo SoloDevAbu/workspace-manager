@@ -429,37 +429,7 @@ impl Operations for Desktop {
         if !processes()?.matching(key)?.is_empty() {
             return Err(CHANGED);
         }
-        let image: Vec<_> = key.encode_utf16().chain([0]).collect();
-        let mut process = PROCESS_INFORMATION::default();
-        let startup = STARTUPINFOW {
-            cb: size_of::<STARTUPINFOW>() as u32,
-            dwFlags: STARTF_USESHOWWINDOW,
-            wShowWindow: SW_SHOWNOACTIVATE as u16,
-            ..Default::default()
-        };
-        if stop() {
-            return Err(CANCELLED);
-        }
-        // A fixed application name, no command line or inherited handles.
-        unsafe {
-            if CreateProcessW(
-                image.as_ptr(),
-                null_mut(),
-                null(),
-                null(),
-                0,
-                0,
-                null(),
-                null(),
-                &startup,
-                &mut process,
-            ) == 0
-            {
-                return Err(BLOCKED);
-            }
-            CloseHandle(process.hThread);
-            CloseHandle(process.hProcess);
-        }
+        create_process(key, &[], stop)?;
         self.refresh.set(true);
         Ok(())
     }
@@ -625,7 +595,7 @@ pub fn open_resource(
     stop: &dyn Fn() -> bool,
 ) -> Result<&'static str> {
     use crate::resources::Kind::*;
-    use std::process::Command;
+
     let t = &r.target;
     if stop() {
         return Err(CANCELLED);
@@ -650,11 +620,14 @@ pub fn open_resource(
         }
         return Ok("Open requested");
     }
-    let mut cmd;
+    let image;
+    let key;
+    let mut args = Vec::new();
     let _lock;
     if r.kind == Terminal {
-        cmd = Command::new(terminal()?);
-        cmd.args(["-d", t]);
+        image = terminal()?;
+        key = image.to_str().ok_or(BLOCKED)?;
+        args.extend(["-d", t.as_str()]);
     } else if r.kind == File && !r.code {
         let mut dir = [0u16; 260];
         let len = unsafe {
@@ -666,18 +639,19 @@ pub fn open_resource(
         if len == 0 || len >= 260 {
             return Err(BLOCKED);
         }
-        cmd = Command::new(Path::new(&text(&dir)).join("notepad.exe"));
-        cmd.arg(t);
+        image = Path::new(&text(&dir)).join("notepad.exe");
+        key = image.to_str().ok_or(BLOCKED)?;
+        args.push(t);
     } else {
-        let code = Path::new(&std::env::var_os("ProgramFiles").ok_or(BLOCKED)?)
+        image = Path::new(&std::env::var_os("ProgramFiles").ok_or(BLOCKED)?)
             .join(r"Microsoft VS Code\Code.exe");
-        let key = if r.kind == Application {
+        key = if r.kind == Application {
             t.as_str()
         } else {
-            code.to_str().ok_or(BLOCKED)?
+            image.to_str().ok_or(BLOCKED)?
         };
         _lock = gui_image(key, fixture)?;
-        cmd = Command::new(key);
+
         if r.kind == Application && r.directory.is_empty() && !r.new_window {
             if !processes()?.matching(key)?.is_empty() {
                 return Ok("Already running");
@@ -687,27 +661,78 @@ pub fn open_resource(
                 return Err(BLOCKED);
             }
             if r.new_window {
-                cmd.arg("--new-window");
+                args.push("--new-window");
             }
             if r.kind != Application {
-                cmd.arg(t);
+                args.push(t);
             } else if !r.directory.is_empty() {
-                cmd.arg(&r.directory);
+                args.push(&r.directory);
             }
         }
     }
     if stop() {
         return Err(CANCELLED);
     }
-    use std::process::Stdio;
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| BLOCKED)?;
+    create_process(key, &args, stop)?;
     Ok(if r.kind == Application {
         "Launched"
     } else {
         "Open requested"
     })
+}
+
+// Only fixed switches and previously validated absolute local paths reach here.
+// Win32 requires a mutable buffer. Escape trailing separators before the
+// closing quote (notably drive roots). Embedded quotes are never accepted.
+fn create_process(key: &str, args: &[&str], stop: &dyn Fn() -> bool) -> Result<()> {
+    let mut line = if args.is_empty() {
+        None
+    } else {
+        let mut value = String::new();
+        for part in std::iter::once(key).chain(args.iter().copied()) {
+            if part.contains(['"', '\0']) {
+                return Err(BLOCKED);
+            }
+            if !value.is_empty() {
+                value.push(' ')
+            }
+            value.push('"');
+            value.push_str(part);
+            value.extend(part.chars().rev().take_while(|c| *c == '\\'));
+            value.push('"');
+        }
+        Some(value.encode_utf16().chain([0]).collect::<Vec<_>>())
+    };
+    let image: Vec<_> = key.encode_utf16().chain([0]).collect();
+    let mut process = PROCESS_INFORMATION::default();
+    let startup = STARTUPINFOW {
+        cb: size_of::<STARTUPINFOW>() as u32,
+        dwFlags: STARTF_USESHOWWINDOW,
+        wShowWindow: SW_SHOWNOACTIVATE as u16,
+        ..Default::default()
+    };
+    if stop() {
+        return Err(CANCELLED);
+    }
+    // A fixed application name, no shell or inherited handles.
+    unsafe {
+        if CreateProcessW(
+            image.as_ptr(),
+            line.as_mut().map_or(null_mut(), |v| v.as_mut_ptr()),
+            null(),
+            null(),
+            0,
+            0,
+            null(),
+            null(),
+            &startup,
+            &mut process,
+        ) == 0
+        {
+            return Err(BLOCKED);
+        }
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+    }
+    Ok(())
 }

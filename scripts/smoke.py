@@ -66,9 +66,13 @@ def restore_probe(fixture, launch, resources=False):
         print("::error::Restore verification failed, counters", samples)
         raise SystemExit(1)
     (root / "check").touch()
-    if wait_marker("verified") != "yes" or wait_marker("starts") != ("111" if resources else "11" if launch else "1"):
-        raise SystemExit("::error::Independent fixture geometry or instance count failed")
-    print(f"::notice::Geometry verified independently, launch={launch}, "
+    stage = "resource" if resources else "relaunch" if launch else "move"
+    geometry = wait_marker("verified")
+    if geometry != "yes":
+        raise SystemExit(f"::error::Independent {stage} geometry failed ({geometry})")
+    if wait_marker("starts") != ("111" if resources else "11" if launch else "1"):
+        raise SystemExit(f"::error::Unexpected instance count after {stage}")
+    print(f"::notice::Geometry verified independently, stage={stage}, "
           f"placement {samples[-2][-2]} us, restore {samples[-2][-1]} ms, repeat {samples[-1][-1]} ms")
 
 
