@@ -240,3 +240,263 @@ impl Platform for Native {
         Ok(scan.finish())
     }
 }
+
+use std::{path::Path, thread, time::Duration};
+use windows_sys::Win32::System::Diagnostics::ToolHelp::*;
+pub struct Desktop {
+    _dpi: DpiScope,
+    screens: Vec<Display>,
+    monitors: HashMap<HMONITOR, usize>,
+    handles: Vec<HWND>,
+    refresh: std::cell::Cell<bool>,
+}
+
+fn handles() -> Result<Vec<HWND>> {
+    let mut result = Vec::new();
+    // The callback completes while result is borrowed.
+    if unsafe { EnumWindows(Some(collect_hwnd), &mut result as *mut _ as isize) } == 0 {
+        return Err(CHANGED);
+    }
+    Ok(result)
+}
+
+impl Desktop {
+    fn read(&self, h: HWND, pids: &[u32]) -> Option<Live> {
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(h, &mut pid) };
+        if !pids.contains(&pid) {
+            return None;
+        }
+        let mut scan = Scan::new(Access::Standard);
+        inspect(&mut scan, h, &self.monitors, 0);
+        let mut app = scan.report.apps.pop()?;
+        let w = app.windows.pop()?;
+        (w.pid == pid && app.locator.is_some()).then_some(Live {
+            window: w,
+            handle: h,
+        })
+    }
+}
+
+impl Operations for Desktop {
+    fn fixture_owner(&self, pid: u32, path: &str) -> bool {
+        executable(pid).as_deref() == Some(path)
+    }
+    fn start(mut scan: Scan) -> Result<Self> {
+        let prior =
+            unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        if prior.is_null() {
+            return Err(FAILED);
+        }
+        let dpi = DpiScope(prior);
+        let monitors = displays(&mut scan);
+        Ok(Self {
+            _dpi: dpi,
+            screens: scan.report.displays,
+            monitors,
+            handles: handles()?,
+            refresh: false.into(),
+        })
+    }
+    fn displays(&self) -> &[Display] {
+        &self.screens
+    }
+    fn running(&self, key: &str) -> Result<Vec<u32>> {
+        let filename = Path::new(key)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .ok_or(BLOCKED)?;
+        let mut found = vec![];
+        let mut unknown = false;
+        // Include processes without visible windows. A same-name inaccessible
+        // process prevents us from declaring an application missing.
+        unsafe {
+            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if snapshot == windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE {
+                return Err(CHANGED);
+            }
+            let mut entry = PROCESSENTRY32W {
+                dwSize: size_of::<PROCESSENTRY32W>() as u32,
+                ..Default::default()
+            };
+            let mut more = Process32FirstW(snapshot, &mut entry);
+            while more != 0 {
+                let pid = entry.th32ProcessID;
+                if text(&entry.szExeFile).eq_ignore_ascii_case(filename) {
+                    match executable(pid) {
+                        Some(path) if path == key && pid != std::process::id() => found.push(pid),
+                        Some(path) if path.eq_ignore_ascii_case(key) => unknown = true,
+                        None => unknown = true,
+                        _ => {}
+                    }
+                }
+                more = Process32NextW(snapshot, &mut entry);
+            }
+            let complete = windows_sys::Win32::Foundation::GetLastError()
+                == windows_sys::Win32::Foundation::ERROR_NO_MORE_FILES;
+            CloseHandle(snapshot);
+            if !complete || unknown && found.is_empty() {
+                return Err("Process identity inaccessible");
+            }
+        }
+        Ok(found)
+    }
+    fn windows(&self, pids: &[u32]) -> Result<Vec<Live>> {
+        let fresh;
+        let list = if self.refresh.get() {
+            fresh = handles()?;
+            &fresh
+        } else {
+            &self.handles
+        };
+        let windows: Vec<_> = list.iter().filter_map(|&h| self.read(h, pids)).collect();
+        if !windows.is_empty() {
+            self.refresh.set(false)
+        }
+        Ok(windows)
+    }
+    fn launch(&self, key: &str, fixture: Option<&str>) -> Result<()> {
+        let path = Path::new(key);
+        if let Some(test) = fixture {
+            if key != test {
+                return Err(BLOCKED);
+            }
+        } else if !["ProgramFiles", "ProgramFiles(x86)"]
+            .into_iter()
+            .filter_map(std::env::var_os)
+            .any(|root| path.starts_with(root))
+        {
+            return Err(BLOCKED);
+        }
+        let canonical = path.canonicalize().map_err(|_| BLOCKED)?;
+        if canonical.to_str() != Some(&format!(r"\\?\{key}")) || !canonical.is_file() {
+            return Err(BLOCKED);
+        }
+        // Only GUI PE images. Never use file associations or a command interpreter.
+        use std::io::{Read, Seek, SeekFrom};
+        use std::os::windows::fs::OpenOptionsExt;
+        // Keep the verified image open without write/delete sharing through CreateProcess.
+        let mut file = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(path)
+            .map_err(|_| BLOCKED)?;
+        let mut dos = [0; 64];
+        file.read_exact(&mut dos).map_err(|_| BLOCKED)?;
+        let mut pe = [0; 94];
+        file.seek(SeekFrom::Start(
+            u32::from_le_bytes(dos[60..].try_into().unwrap()) as u64,
+        ))
+        .map_err(|_| BLOCKED)?;
+        file.read_exact(&mut pe).map_err(|_| BLOCKED)?;
+        if &dos[..2] != b"MZ" || &pe[..4] != b"PE\0\0" || pe[92..] != [2, 0] || pe[23] & 32 != 0 {
+            return Err(BLOCKED);
+        }
+        if !self.running(key)?.is_empty() {
+            return Err(CHANGED);
+        }
+        let image: Vec<_> = key.encode_utf16().chain([0]).collect();
+        let mut process = PROCESS_INFORMATION::default();
+        let startup = STARTUPINFOW {
+            cb: size_of::<STARTUPINFOW>() as u32,
+            dwFlags: STARTF_USESHOWWINDOW,
+            wShowWindow: SW_SHOWNOACTIVATE as u16,
+            ..Default::default()
+        };
+        // A fixed application name, no command line or inherited handles.
+        unsafe {
+            if CreateProcessW(
+                image.as_ptr(),
+                null_mut(),
+                null(),
+                null(),
+                0,
+                0,
+                null(),
+                null(),
+                &startup,
+                &mut process,
+            ) == 0
+            {
+                return Err(BLOCKED);
+            }
+            CloseHandle(process.hThread);
+            CloseHandle(process.hProcess);
+        }
+        self.refresh.set(true);
+        Ok(())
+    }
+    fn place(
+        &self,
+        key: &str,
+        live: &Live,
+        bounds: Option<Rect>,
+        state: &Option<State>,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<()> {
+        let h = live.handle;
+        let pid = live.window.pid;
+        let current = || {
+            if stop() {
+                return Err(CANCELLED);
+            }
+            let w = self.read(h, &[pid]).ok_or(CHANGED)?.window;
+            if executable(pid).as_deref() != Some(key) {
+                return Err(CHANGED);
+            }
+            Ok(w)
+        };
+        let w = current()?;
+        if w.bounds != live.window.bounds || w.state != live.window.state {
+            return Err(CHANGED);
+        }
+        if reached(&w, bounds, state) {
+            return Ok(());
+        }
+        // Queue work on the owner thread. Never attach input queues or wait on a
+        // foreign event loop. Re-read before each further operation.
+        let wait = |b, s: &Option<State>| {
+            for _ in 0..20 {
+                thread::sleep(Duration::from_millis(30));
+                if reached(&current()?, b, s) {
+                    return Ok(());
+                }
+            }
+            Err(FAILED)
+        };
+        if state == &Some(State::Minimized) {
+            unsafe { ShowWindowAsync(h, SW_SHOWMINNOACTIVE) };
+            return wait(None, state);
+        }
+        if w.state != Some(State::Normal) {
+            unsafe { ShowWindowAsync(h, SW_SHOWNOACTIVATE) };
+            wait(None, &Some(State::Normal))?;
+        }
+        if let Some(b) = bounds {
+            let now = current()?;
+            if now.bounds.is_none_or(|a| !close(a, b)) {
+                let flags = SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS;
+                if unsafe {
+                    SetWindowPos(
+                        h,
+                        null_mut(),
+                        b.x.round() as i32,
+                        b.y.round() as i32,
+                        b.width.round() as i32,
+                        b.height.round() as i32,
+                        flags,
+                    )
+                } == 0
+                {
+                    return Err(FAILED);
+                }
+                wait(Some(b), &Some(State::Normal))?;
+            }
+        }
+        if state == &Some(State::Maximized) {
+            current()?;
+            unsafe { ShowWindowAsync(h, SW_SHOWMAXIMIZED) };
+        }
+        wait(bounds, state)
+    }
+}

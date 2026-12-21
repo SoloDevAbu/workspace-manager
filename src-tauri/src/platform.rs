@@ -219,3 +219,88 @@ impl Scan {
 pub fn user_window(visible: bool, cloaked: bool, helper: bool, system: bool) -> bool {
     visible && !cloaked && !helper && !system
 }
+
+#[cfg(target_os = "macos")]
+pub use macos::Desktop;
+#[cfg(windows)]
+pub use windows::Desktop;
+
+pub struct Live {
+    pub window: Window,
+    #[cfg(windows)]
+    handle: windows_sys::Win32::Foundation::HWND,
+    #[cfg(target_os = "macos")]
+    element: core_foundation::base::CFType,
+}
+pub fn close(a: Rect, b: Rect) -> bool {
+    [a.x - b.x, a.y - b.y, a.width - b.width, a.height - b.height]
+        .into_iter()
+        .all(|v| v.abs() <= 4.)
+}
+pub fn reached(w: &Window, bounds: Option<Rect>, state: &Option<State>) -> bool {
+    (state.is_none() || w.state == *state)
+        && (state == &Some(State::Minimized)
+            || bounds.is_none_or(|b| {
+                w.bounds.is_some_and(|a| {
+                    close(a, b)||
+            // Maximized Win32 frames include invisible resize borders.
+            (state==&Some(State::Maximized) && a.overlap(b)>=b.width*b.height*0.98)
+                })
+            }))
+}
+pub const CHANGED: &str = "Window changed or closed";
+pub const BLOCKED: &str = "Launch target unavailable or untrusted";
+pub const UNSUPPORTED: &str = "Unsupported window state or geometry";
+pub const DENIED: &str = "Allow Accessibility in System Settings, then retry";
+pub const FAILED: &str = "Placement restricted or verification failed";
+pub const CANCELLED: &str = "Cancelled";
+pub const TIMEOUT: &str = "Timed out waiting for a window";
+
+pub trait Operations: Sized {
+    fn fixture_owner(&self, _pid: u32, _path: &str) -> bool {
+        false
+    }
+    fn start(scan: Scan) -> Result<Self>;
+    fn displays(&self) -> &[Display];
+    fn running(&self, key: &str) -> Result<Vec<u32>>;
+    fn windows(&self, pids: &[u32]) -> Result<Vec<Live>>;
+    fn launch(&self, key: &str, fixture: Option<&str>) -> Result<()>;
+    fn place(
+        &self,
+        key: &str,
+        live: &Live,
+        bounds: Option<Rect>,
+        state: &Option<State>,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<()>;
+}
+#[cfg(not(any(windows, target_os = "macos")))]
+pub struct Desktop;
+#[cfg(not(any(windows, target_os = "macos")))]
+impl Operations for Desktop {
+    fn start(_: Scan) -> Result<Self> {
+        Err(UNSUPPORTED)
+    }
+    fn displays(&self) -> &[Display] {
+        &[]
+    }
+    fn running(&self, _: &str) -> Result<Vec<u32>> {
+        Err(UNSUPPORTED)
+    }
+    fn windows(&self, _: &[u32]) -> Result<Vec<Live>> {
+        Err(UNSUPPORTED)
+    }
+    fn launch(&self, _: &str, _: Option<&str>) -> Result<()> {
+        Err(UNSUPPORTED)
+    }
+    fn place(
+        &self,
+        _: &str,
+        _: &Live,
+        _: Option<Rect>,
+        _: &Option<State>,
+        _: &dyn Fn() -> bool,
+    ) -> Result<()> {
+        Err(UNSUPPORTED)
+    }
+}

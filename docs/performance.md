@@ -84,3 +84,18 @@ Run `cargo test --locked --no-default-features --manifest-path src-tauri/Cargo.t
 Reading 1,000 workspace records with snapshots and preferences took 5.60 ms in the same run. This measures Rust dashboard loading alone. Timing variance is most visible at small sizes. Phase 2 measured detection without storage, so there is no earlier snapshot latency baseline.
 
 Five Linux debug smoke samples passed. Launch through exit took 1.614 s on the first run, then 1.259, 1.048, 1.257 and 1.166 s. The median rose from 1.006 s in Phase 2 to 1.257 s. Idle host RSS was 100.9 MiB on the first run and at the median, up from 100.6 MiB. Median CPU remained 0.0%. The first-launch timer includes the new migration on a fresh database and the existing navigation and write checks. Host scheduling and WebView initialization vary across runs. These results warrant monitoring on target devices and do not isolate a cause.
+
+## Phase 4
+
+Production JS and CSS measure 84,011 bytes gzipped, up 631 from Phase 3 with 989 bytes left. No thresholds changed. The restore dialog mounts only on demand. Run `cargo test --locked --no-default-features --manifest-path src-tauri/Cargo.toml --lib planning_scale -- --nocapture`. Linux debug medians of five runs with one identity, reversed live order and distinct geometry follow. These measure reciprocal matching alone, excluding SQLite, OS calls and external startup.
+
+| Windows | Match time (ms) |
+| ---: | ---: |
+| 10 | 0.039 |
+| 50 | 0.439 |
+| 100 | 1.614 |
+| 500 | 43.980 |
+
+The matcher uses two passes at most with quadratic comparisons within one application. Work stays off the UI thread. Native tests report time in the placement adapter including verification separately from the worker interval that includes launch readiness. Neither is a measure of time to user-visible paint.
+
+Phase 3 startup investigation found that the capture fixture runs outside the first launch timer. That timer includes process and WebView startup, fresh database creation, workspace edits, navigation and exit. In a Linux microcheck with Python SQLite 3.53.1, 31 separate fresh file opens, immediate schema transactions, user_version updates and closes per variant took median 14.94 ms through 002 and 12.11 ms through 003. This did not reproduce a hundreds-of-milliseconds migration regression. It does not isolate WebView startup or match native runner hardware. Compare fixed-host cold and warm starts separately during the planned audit.

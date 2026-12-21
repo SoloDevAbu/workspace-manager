@@ -1,3 +1,4 @@
+import { Restore } from "./Restore";
 import { Saved } from "./Capture";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -123,6 +124,7 @@ export function WorkspaceDialog({
               {w.favorite ? "Favorite · " : ""}Created{" "}
               {new Date(w.created).toLocaleString()}
             </p>
+            {w.layout && <Restore item={w} />}
             {w.layout && <Saved item={w} finish={finish} />}
             <p>Modified {new Date(w.modified).toLocaleString()}</p>
           </>

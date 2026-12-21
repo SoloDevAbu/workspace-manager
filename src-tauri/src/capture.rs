@@ -308,5 +308,6 @@ pub(crate) fn duplicate(db: &Connection, source: Uuid, dest: Uuid) -> Result<()>
     Ok(())
 }
 
+pub mod restore;
 #[cfg(test)]
 mod tests;
