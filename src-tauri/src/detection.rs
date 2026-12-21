@@ -100,7 +100,11 @@ pub async fn begin_capture(window: tauri::WebviewWindow) -> Result<(Uuid, Report
     tauri::async_runtime::spawn_blocking(move || {
         let mut slot = PREVIEW.try_lock().map_err(|_| "Capture busy")?;
         *slot = None;
+        let start = std::time::Instant::now();
         let report = inspect(window)?;
+        if super::smoke_mode() {
+            println!("AUDIT_SCAN {}", start.elapsed().as_micros())
+        }
         #[cfg(debug_assertions)]
         let report = if super::smoke_mode() {
             let pid = std::env::var("WM_PROBE_PID")
@@ -161,11 +165,15 @@ pub async fn save_capture(
 ) -> Result<Workspace> {
     super::with_db(window, move |db| {
         let mut slot = PREVIEW.try_lock().map_err(|_| "Capture busy")?;
+        let start = std::time::Instant::now();
         let item = slot
             .as_mut()
             .ok_or("Scan again")?
             .save(db, token, &selection, target)?;
         *slot = None;
+        if super::smoke_mode() {
+            println!("AUDIT_SAVE {}", start.elapsed().as_micros())
+        }
         Ok(item)
     })
     .await
@@ -192,37 +200,85 @@ fn prepare(window: &tauri::WebviewWindow) -> Result<workspace_manager::platform:
 }
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use workspace_manager::capture::restore::{self, Outcome};
-static BUSY: AtomicBool = AtomicBool::new(false);
-static STOP: AtomicBool = AtomicBool::new(false);
+
+// Install the run ID and stop flag together. A delayed cancellation must
+// never affect a later retry or be cleared by startup of the same operation.
+#[derive(Default)]
+struct Restores {
+    active: Option<(Uuid, Arc<AtomicBool>)>,
+    early: Option<Uuid>,
+}
+impl Restores {
+    fn begin(&mut self, id: Uuid) -> Result<Arc<AtomicBool>> {
+        if self.active.is_some() {
+            return Err("Restore already running");
+        }
+        if self.early.take() == Some(id) {
+            return Err("Cancelled");
+        }
+        let flag = Arc::new(AtomicBool::new(false));
+        self.active = Some((id, flag.clone()));
+        Ok(flag)
+    }
+    fn cancel(&mut self, id: Uuid) {
+        if let Some((current, flag)) = &self.active {
+            if *current == id {
+                flag.store(true, Ordering::Release)
+            }
+        } else {
+            self.early = Some(id)
+        }
+    }
+}
+static RUNS: Mutex<Restores> = Mutex::new(Restores {
+    active: None,
+    early: None,
+});
 struct Guard;
 impl Drop for Guard {
     fn drop(&mut self) {
-        BUSY.store(false, Ordering::Release)
+        if let Ok(mut state) = RUNS.lock() {
+            state.active = None
+        }
     }
 }
 #[tauri::command]
-pub async fn cancel_restore(window: tauri::WebviewWindow) -> Result<()> {
+pub async fn cancel_restore(window: tauri::WebviewWindow, run: Uuid) -> Result<()> {
     if window.label() != "main" {
         return Err("Unknown window");
     }
-    STOP.store(true, Ordering::Release);
+    RUNS.lock().map_err(|_| "Restore interrupted")?.cancel(run);
     Ok(())
+}
+#[test]
+fn cancellation_belongs_to_one_operation() {
+    let mut runs = Restores::default();
+    let a = Uuid::new_v4();
+    let b = Uuid::new_v4();
+    runs.cancel(a);
+    assert!(runs.begin(a).is_err());
+    let flag = runs.begin(b).unwrap();
+    assert!(runs.begin(a).is_err());
+    runs.cancel(a);
+    assert!(!flag.load(Ordering::Acquire));
+    runs.cancel(b);
+    assert!(flag.load(Ordering::Acquire));
 }
 #[tauri::command]
 pub async fn restore_layout(
     window: tauri::WebviewWindow,
     key: Uuid,
     allow: Option<Uuid>,
+    run: Uuid,
 ) -> Result<Outcome> {
     if window.label() != "main" {
         return Err("Unknown window");
     }
-    if BUSY.swap(true, Ordering::AcqRel) {
-        return Err("Restore already running");
-    }
+    let flag = RUNS.lock().map_err(|_| "Restore interrupted")?.begin(run)?;
     let guard = Guard;
-    STOP.store(false, Ordering::Release);
+    let deadline = std::time::Instant::now() + Duration::from_secs(45);
     let snapshot = super::with_db(window.clone(), move |db| restore::read(db, key)).await?;
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = guard;
@@ -236,7 +292,7 @@ pub async fn restore_layout(
             None
         };
         let start = std::time::Instant::now();
-        let stop = || STOP.load(Ordering::Acquire) || start.elapsed() > Duration::from_secs(45);
+        let stop = || flag.load(Ordering::Acquire) || std::time::Instant::now() >= deadline;
         let result = restore::execute(snapshot, seed, allow, fixture.as_deref(), &stop);
         if super::smoke_mode() {
             match &result {

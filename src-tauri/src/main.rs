@@ -7,8 +7,11 @@ use workspace_manager::{
     platform::{Native, Platform},
 };
 
+use std::{sync::OnceLock, time::Instant};
+static BOOT: OnceLock<Instant> = OnceLock::new();
 fn smoke_mode() -> bool {
-    cfg!(debug_assertions) && std::env::args_os().any(|arg| arg == "--smoke")
+    static MODE: OnceLock<bool> = OnceLock::new();
+    cfg!(debug_assertions) && *MODE.get_or_init(|| std::env::args_os().any(|arg| arg == "--smoke"))
 }
 
 use rusqlite::Connection;
@@ -40,7 +43,11 @@ async fn with_db<T: Send + 'static>(
                 std::fs::create_dir_all(&dir).map_err(|_| "Storage unavailable")?;
                 dir.join("local.sqlite")
             };
+            let start = Instant::now();
             *slot = Some(database::initialize(&path).map_err(|_| "Database unavailable")?);
+            if smoke_mode() {
+                println!("AUDIT_SQL {}", start.elapsed().as_micros())
+            }
         }
         work(slot.as_mut().ok_or("Storage unavailable")?)
     })
@@ -50,8 +57,16 @@ async fn with_db<T: Send + 'static>(
 
 #[tauri::command]
 async fn health(window: tauri::WebviewWindow) -> Result<(&'static str, bool, Dashboard)> {
+    if let Some(t) = BOOT.get() {
+        println!("AUDIT_HEALTH {}", t.elapsed().as_micros())
+    }
     with_db(window, |db| {
-        Ok((Native.name(), smoke_mode(), workspace::load(db)?))
+        let start = Instant::now();
+        let dashboard = workspace::load(db)?;
+        if smoke_mode() {
+            println!("AUDIT_LOAD {}", start.elapsed().as_micros())
+        }
+        Ok((Native.name(), smoke_mode(), dashboard))
     })
     .await
 }
@@ -67,16 +82,26 @@ async fn save_preferences(window: tauri::WebviewWindow, prefs: Preferences) -> R
     with_db(window, move |db| prefs.save(db)).await
 }
 #[tauri::command]
-fn smoke_complete(window: tauri::WebviewWindow) {
+fn smoke_complete(window: tauri::WebviewWindow, render: u64) {
     if smoke_mode() && window.label() == "main" {
+        println!("AUDIT_RENDER {render}");
         println!("WORKSPACE_SMOKE_OK");
         window.app_handle().exit(0);
     }
 }
 
 fn main() {
+    if smoke_mode() {
+        let _ = BOOT.set(Instant::now());
+    }
     tauri::Builder::default()
         .manage(Store::default())
+        .setup(|_| {
+            if let Some(t) = BOOT.get() {
+                println!("AUDIT_WEBVIEW {}", t.elapsed().as_micros())
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             health,
             detection::detect_running,

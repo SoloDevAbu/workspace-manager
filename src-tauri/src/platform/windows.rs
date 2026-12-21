@@ -100,7 +100,13 @@ fn displays(scan: &mut Scan) -> HashMap<HMONITOR, usize> {
     indices
 }
 
-fn inspect(scan: &mut Scan, hwnd: HWND, displays: &HashMap<HMONITOR, usize>, token: usize) {
+fn inspect(
+    scan: &mut Scan,
+    hwnd: HWND,
+    displays: &HashMap<HMONITOR, usize>,
+    token: usize,
+    include_title: bool,
+) {
     // All Win32 output buffers have fixed capacities. Cross-process GetWindowTextW
     // reads the cached caption without messaging the owner. Never read controls.
     unsafe {
@@ -142,8 +148,11 @@ fn inspect(scan: &mut Scan, hwnd: HWND, displays: &HashMap<HMONITOR, usize>, tok
         if hr < 0 {
             scan.issue(Issue::Unavailable)
         }
-        let mut caption = [0; 1024];
-        GetWindowTextW(hwnd, caption.as_mut_ptr(), caption.len() as i32);
+        let title = include_title.then(|| {
+            let mut caption = [0; 1024];
+            GetWindowTextW(hwnd, caption.as_mut_ptr(), caption.len() as i32);
+            text(&caption)
+        });
         let state = if IsIconic(hwnd) != 0 {
             State::Minimized
         } else if IsZoomed(hwnd) != 0 {
@@ -190,7 +199,7 @@ fn inspect(scan: &mut Scan, hwnd: HWND, displays: &HashMap<HMONITOR, usize>, tok
             token,
             Window {
                 pid,
-                title: Some(text(&caption)),
+                title,
                 bounds,
                 state: Some(state),
                 visible: Some(true),
@@ -234,7 +243,7 @@ impl Platform for Native {
         let mut seen = HashSet::new();
         for (i, hwnd) in handles.into_iter().enumerate() {
             if seen.insert(hwnd) {
-                inspect(&mut scan, hwnd, &monitors, i)
+                inspect(&mut scan, hwnd, &monitors, i, true)
             }
         }
         Ok(scan.finish())
@@ -248,7 +257,66 @@ pub struct Desktop {
     screens: Vec<Display>,
     monitors: HashMap<HMONITOR, usize>,
     handles: Vec<HWND>,
+    inventory: Processes,
     refresh: std::cell::Cell<bool>,
+}
+
+// One worker-local inventory for reuse. A launch always gets a fresh
+// process check and readiness probes never consult this initial inventory.
+#[derive(Default)]
+struct Processes(HashMap<String, Vec<u32>>);
+impl Processes {
+    fn matching(&self, key: &str) -> Result<Vec<u32>> {
+        let file = Path::new(key)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .ok_or(BLOCKED)?
+            .to_ascii_lowercase();
+        let mut found = vec![];
+        let mut unknown = false;
+        for &pid in self.0.get(&file).into_iter().flatten() {
+            match executable(pid) {
+                Some(path) if path == key && pid != std::process::id() => found.push(pid),
+                Some(path) if path.eq_ignore_ascii_case(key) => unknown = true,
+                None => unknown = true,
+                _ => {}
+            }
+        }
+        if unknown && found.is_empty() {
+            return Err("Process identity inaccessible");
+        }
+        Ok(found)
+    }
+}
+fn processes() -> Result<Processes> {
+    use windows_sys::Win32::Foundation::{GetLastError, ERROR_NO_MORE_FILES, INVALID_HANDLE_VALUE};
+    let mut result = Processes::default();
+    // The OS owns all process records. Copy only names and IDs before closing.
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot == INVALID_HANDLE_VALUE {
+            return Err(CHANGED);
+        }
+        let mut entry = PROCESSENTRY32W {
+            dwSize: size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut more = Process32FirstW(snapshot, &mut entry);
+        while more != 0 {
+            result
+                .0
+                .entry(text(&entry.szExeFile).to_ascii_lowercase())
+                .or_default()
+                .push(entry.th32ProcessID);
+            more = Process32NextW(snapshot, &mut entry);
+        }
+        let complete = GetLastError() == ERROR_NO_MORE_FILES;
+        CloseHandle(snapshot);
+        if !complete {
+            return Err("Process identity inaccessible");
+        }
+    }
+    Ok(result)
 }
 
 fn handles() -> Result<Vec<HWND>> {
@@ -261,17 +329,22 @@ fn handles() -> Result<Vec<HWND>> {
 }
 
 impl Desktop {
-    fn read(&self, h: HWND, pids: &[u32]) -> Option<Live> {
+    fn read(&self, h: HWND, pids: &[u32], expected: Option<&str>) -> Option<Live> {
         let mut pid = 0;
         unsafe { GetWindowThreadProcessId(h, &mut pid) };
         if !pids.contains(&pid) {
             return None;
         }
         let mut scan = Scan::new(Access::Standard);
-        inspect(&mut scan, h, &self.monitors, 0);
+        inspect(&mut scan, h, &self.monitors, 0, false);
         let mut app = scan.report.apps.pop()?;
         let w = app.windows.pop()?;
-        (w.pid == pid && app.locator.is_some()).then_some(Live {
+        (w.pid == pid
+            && app
+                .locator
+                .as_deref()
+                .is_some_and(|path| expected.is_none_or(|k| k == path)))
+        .then_some(Live {
             window: w,
             handle: h,
         })
@@ -295,6 +368,7 @@ impl Operations for Desktop {
             screens: scan.report.displays,
             monitors,
             handles: handles()?,
+            inventory: processes()?,
             refresh: false.into(),
         })
     }
@@ -302,44 +376,10 @@ impl Operations for Desktop {
         &self.screens
     }
     fn running(&self, key: &str) -> Result<Vec<u32>> {
-        let filename = Path::new(key)
-            .file_name()
-            .and_then(|s| s.to_str())
-            .ok_or(BLOCKED)?;
-        let mut found = vec![];
-        let mut unknown = false;
-        // Include processes without visible windows. A same-name inaccessible
-        // process prevents us from declaring an application missing.
-        unsafe {
-            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-            if snapshot == windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE {
-                return Err(CHANGED);
-            }
-            let mut entry = PROCESSENTRY32W {
-                dwSize: size_of::<PROCESSENTRY32W>() as u32,
-                ..Default::default()
-            };
-            let mut more = Process32FirstW(snapshot, &mut entry);
-            while more != 0 {
-                let pid = entry.th32ProcessID;
-                if text(&entry.szExeFile).eq_ignore_ascii_case(filename) {
-                    match executable(pid) {
-                        Some(path) if path == key && pid != std::process::id() => found.push(pid),
-                        Some(path) if path.eq_ignore_ascii_case(key) => unknown = true,
-                        None => unknown = true,
-                        _ => {}
-                    }
-                }
-                more = Process32NextW(snapshot, &mut entry);
-            }
-            let complete = windows_sys::Win32::Foundation::GetLastError()
-                == windows_sys::Win32::Foundation::ERROR_NO_MORE_FILES;
-            CloseHandle(snapshot);
-            if !complete || unknown && found.is_empty() {
-                return Err("Process identity inaccessible");
-            }
+        if self.refresh.get() {
+            return processes()?.matching(key);
         }
-        Ok(found)
+        self.inventory.matching(key)
     }
     fn windows(&self, pids: &[u32]) -> Result<Vec<Live>> {
         let fresh;
@@ -349,13 +389,16 @@ impl Operations for Desktop {
         } else {
             &self.handles
         };
-        let windows: Vec<_> = list.iter().filter_map(|&h| self.read(h, pids)).collect();
+        let windows: Vec<_> = list
+            .iter()
+            .filter_map(|&h| self.read(h, pids, None))
+            .collect();
         if !windows.is_empty() {
             self.refresh.set(false)
         }
         Ok(windows)
     }
-    fn launch(&self, key: &str, fixture: Option<&str>) -> Result<()> {
+    fn launch(&self, key: &str, fixture: Option<&str>, stop: &dyn Fn() -> bool) -> Result<()> {
         let path = Path::new(key);
         if let Some(test) = fixture {
             if key != test {
@@ -392,7 +435,7 @@ impl Operations for Desktop {
         if &dos[..2] != b"MZ" || &pe[..4] != b"PE\0\0" || pe[92..] != [2, 0] || pe[23] & 32 != 0 {
             return Err(BLOCKED);
         }
-        if !self.running(key)?.is_empty() {
+        if !processes()?.matching(key)?.is_empty() {
             return Err(CHANGED);
         }
         let image: Vec<_> = key.encode_utf16().chain([0]).collect();
@@ -403,6 +446,9 @@ impl Operations for Desktop {
             wShowWindow: SW_SHOWNOACTIVATE as u16,
             ..Default::default()
         };
+        if stop() {
+            return Err(CANCELLED);
+        }
         // A fixed application name, no command line or inherited handles.
         unsafe {
             if CreateProcessW(
@@ -440,10 +486,8 @@ impl Operations for Desktop {
             if stop() {
                 return Err(CANCELLED);
             }
-            let w = self.read(h, &[pid]).ok_or(CHANGED)?.window;
-            if executable(pid).as_deref() != Some(key) {
-                return Err(CHANGED);
-            }
+            let w = self.read(h, &[pid], Some(key)).ok_or(CHANGED)?.window;
+
             Ok(w)
         };
         let w = current()?;
