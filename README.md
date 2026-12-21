@@ -4,7 +4,7 @@ Workspace Manager is a local-first desktop app for Windows x64 and Apple Silicon
 
 Manage local workspace records from All Workspaces. Create a workspace, choose its icon and color, and give it an optional description. Click a card to see details, use the star to toggle a favorite, or open the actions menu to edit, duplicate or delete. Keyboard users can tab to actions and use Enter and Escape.
 
-Search checks names and descriptions. Favorites filters the library. Sort by name (natural ascending), creation or modification (newest first). Settings remembers theme, layout and sorting. The native app uses SQLite offline. Browser preview keeps its own local test records. Application launching and restoration remain future work.
+Search checks names and descriptions. Favorites filters the library. Sort by name (natural ascending), creation or modification (newest first). Settings remembers theme, layout and sorting. The native app uses SQLite offline. Browser preview keeps its own local test records. Browser preview cannot restore desktop windows.
 
 ![Light dashboard with temporary browser test records](docs/screenshots/grid.png)
 
@@ -33,6 +33,14 @@ Choose **Capture current desktop** on the dashboard or in Running Apps to create
 
 The preview reflects the instant you scanned. If an app closes or a screen changes, cancel and start again to include those changes. Open workspace details to inspect or delete the layout. Duplicating a workspace gives it an independent copy. Only one arrangement is retained per workspace.
 
-Selected application identities (including available Windows executable paths), window placements and display geometry are stored in local, unencrypted SQLite. Window titles are for selection only. The app never records window contents. Browser preview cannot capture a desktop. Launching and restoration remain future work.
+Selected application identities (including available Windows executable paths), window placements and display geometry are stored in local, unencrypted SQLite. Window titles are for selection only. The app never records window contents. Browser preview cannot capture a desktop.
 
 ![Synthetic desktop selection](docs/screenshots/capture.png)
+
+## Restore a workspace
+
+Select **Restore** on a captured card or in its details. Workspace Manager checks the live desktop and reuses uniquely matched windows. Review missing apps before choosing **Allow launch and retry**. A retry checks the desktop again. Cancel stops pending work and leaves completed changes in place. Nothing is closed or written to the saved layout.
+
+Windows uses the exact saved executable location. Automatic startup is restricted to verified GUI executable paths under Program Files. On macOS grant Accessibility in System Settings, then retry. Launch requires a unique installed bundle in Applications or System Applications. For portable, moved or inaccessible apps, open them yourself and retry or capture an updated layout. The app cannot reproduce documents, tabs or arbitrary extra windows. If identical windows cannot be distinguished, they are skipped.
+
+![Restore with a synthetic desktop](docs/screenshots/restore.png)

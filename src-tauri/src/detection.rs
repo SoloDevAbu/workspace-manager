@@ -10,15 +10,7 @@ static ACTIVE: Mutex<()> = Mutex::new(());
 
 fn inspect(window: tauri::WebviewWindow) -> Result<Report> {
     let _guard = ACTIVE.try_lock().map_err(|_| "Scan already running")?;
-    let (send, receive) = mpsc::sync_channel(1);
-    window
-        .run_on_main_thread(move || {
-            let _ = send.send(Native.prepare());
-        })
-        .map_err(|_| "Desktop unavailable")?;
-    let seed = receive
-        .recv_timeout(Duration::from_secs(2))
-        .map_err(|_| "Desktop busy")??;
+    let seed = prepare(&window)?;
     let report = Native.detect(seed)?;
     #[cfg(debug_assertions)]
     if super::smoke_mode() {
@@ -185,4 +177,82 @@ pub async fn load_layout(window: tauri::WebviewWindow, key: Uuid) -> Result<capt
 #[tauri::command]
 pub async fn clear_layout(window: tauri::WebviewWindow, id: Uuid, key: Uuid) -> Result<Workspace> {
     super::with_db(window, move |db| capture::clear(db, id, key)).await
+}
+
+fn prepare(window: &tauri::WebviewWindow) -> Result<workspace_manager::platform::Scan> {
+    let (send, receive) = mpsc::sync_channel(1);
+    window
+        .run_on_main_thread(move || {
+            let _ = send.send(Native.prepare());
+        })
+        .map_err(|_| "Desktop unavailable")?;
+    receive
+        .recv_timeout(Duration::from_secs(2))
+        .map_err(|_| "Desktop busy")?
+}
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use workspace_manager::capture::restore::{self, Outcome};
+static BUSY: AtomicBool = AtomicBool::new(false);
+static STOP: AtomicBool = AtomicBool::new(false);
+struct Guard;
+impl Drop for Guard {
+    fn drop(&mut self) {
+        BUSY.store(false, Ordering::Release)
+    }
+}
+#[tauri::command]
+pub async fn cancel_restore(window: tauri::WebviewWindow) -> Result<()> {
+    if window.label() != "main" {
+        return Err("Unknown window");
+    }
+    STOP.store(true, Ordering::Release);
+    Ok(())
+}
+#[tauri::command]
+pub async fn restore_layout(
+    window: tauri::WebviewWindow,
+    key: Uuid,
+    allow: Option<Uuid>,
+) -> Result<Outcome> {
+    if window.label() != "main" {
+        return Err("Unknown window");
+    }
+    if BUSY.swap(true, Ordering::AcqRel) {
+        return Err("Restore already running");
+    }
+    let guard = Guard;
+    STOP.store(false, Ordering::Release);
+    let snapshot = super::with_db(window.clone(), move |db| restore::read(db, key)).await?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = guard;
+        let _scan = ACTIVE
+            .try_lock()
+            .map_err(|_| "Scan in progress. Retry shortly.")?;
+        let seed = prepare(&window)?;
+        let fixture = if super::smoke_mode() {
+            Some(std::env::var("WM_RESTORE_FIXTURE").map_err(|_| "Missing test fixture")?)
+        } else {
+            None
+        };
+        let start = std::time::Instant::now();
+        let stop = || STOP.load(Ordering::Acquire) || start.elapsed() > Duration::from_secs(45);
+        let result = restore::execute(snapshot, seed, allow, fixture.as_deref(), &stop);
+        if super::smoke_mode() {
+            match &result {
+                Ok(out) => println!(
+                    "RESTORE_RESULT {} {} {} {} {}",
+                    out.restored,
+                    out.launched,
+                    out.failed,
+                    out.placement.as_micros(),
+                    start.elapsed().as_millis()
+                ),
+                Err(_) => println!("RESTORE_ERROR"),
+            }
+        }
+        result
+    })
+    .await
+    .map_err(|_| "Restore interrupted")?
 }

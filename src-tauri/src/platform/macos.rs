@@ -117,7 +117,7 @@ impl Platform for Native {
                 match ax_windows(pid) {
                     Ok(windows) if !windows.is_empty() => {
                         for (i, w) in windows.into_iter().enumerate() {
-                            scan.add(i, w)
+                            scan.add(i, w.window)
                         }
                     }
                     result => {
@@ -193,7 +193,7 @@ fn error(code: AXError) -> Issue {
     }
 }
 
-fn ax_windows(pid: u32) -> std::result::Result<Vec<Window>, Issue> {
+fn ax_windows(pid: u32) -> std::result::Result<Vec<Live>, Issue> {
     let started = Instant::now();
     // All Create/Copy references are owned by RAII wrappers. Set timeouts on
     // each proxy because a per-element timeout isn't inherited by child proxies.
@@ -264,18 +264,21 @@ fn ax_windows(pid: u32) -> std::result::Result<Vec<Window>, Issue> {
                 (Some(false), Some(false)) => Some(State::Normal),
                 _ => None,
             };
-            result.push(Window {
-                pid,
-                title,
-                bounds,
-                state,
-                visible: if mini == Some(true) {
-                    Some(false)
-                } else {
-                    None
+            result.push(Live {
+                element: seen.last().unwrap().clone(),
+                window: Window {
+                    pid,
+                    title,
+                    bounds,
+                    state,
+                    visible: if mini == Some(true) {
+                        Some(false)
+                    } else {
+                        None
+                    },
+                    display: None,
+                    dpi: None,
                 },
-                display: None,
-                dpi: None,
             });
         }
         Ok(result)
@@ -335,5 +338,213 @@ fn public_windows(scan: &mut Scan, fallback: &HashSet<u32>) {
                 dpi: None,
             },
         );
+    }
+}
+
+use objc2_app_kit::{NSRunningApplication, NSWorkspaceOpenConfiguration};
+use objc2_foundation::{NSBundle, NSURL};
+use std::path::Path;
+pub struct Desktop(Vec<Display>);
+
+impl Operations for Desktop {
+    fn fixture_owner(&self, pid: u32, path: &str) -> bool {
+        NSRunningApplication::runningApplicationWithProcessIdentifier(pid as i32)
+            .and_then(|a| a.bundleURL())
+            .and_then(|u| u.path())
+            .is_some_and(|s| {
+                Path::new(&s.to_string())
+                    .canonicalize()
+                    .is_ok_and(|p| p == Path::new(path))
+            })
+    }
+    fn start(scan: Scan) -> Result<Self> {
+        if !trusted() {
+            return Err(DENIED);
+        }
+        Ok(Self(scan.report.displays))
+    }
+    fn displays(&self) -> &[Display] {
+        &self.0
+    }
+    fn running(&self, key: &str) -> Result<Vec<u32>> {
+        if !trusted() {
+            return Err(DENIED);
+        }
+        let apps =
+            NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(key));
+        let mut result = vec![];
+        let mut bundles = HashSet::new();
+        for i in 0..apps.len() {
+            let app = apps.objectAtIndex(i);
+            if app.isTerminated() {
+                continue;
+            }
+            let pid = app.processIdentifier();
+            if pid <= 0
+                || pid as u32 == std::process::id()
+                || app.activationPolicy() != NSApplicationActivationPolicy::Regular
+            {
+                return Err(BLOCKED);
+            }
+            let path = app.bundleURL().and_then(|u| u.path()).ok_or(BLOCKED)?;
+            bundles.insert(path.to_string());
+            if bundles.len() > 1 {
+                return Err("Multiple bundles share this identity");
+            }
+            result.push(pid as u32)
+        }
+        Ok(result)
+    }
+    fn windows(&self, pids: &[u32]) -> Result<Vec<Live>> {
+        if !trusted() {
+            return Err(DENIED);
+        }
+        let mut result = vec![];
+        for &pid in pids {
+            result.extend(ax_windows(pid).map_err(|_| "Window information unavailable")?)
+        }
+        Ok(result)
+    }
+    fn launch(&self, key: &str, fixture: Option<&str>) -> Result<()> {
+        let ws = NSWorkspace::sharedWorkspace();
+        let id = NSString::from_str(key);
+        let url = if let Some(test) = fixture {
+            NSURL::fileURLWithPath(&NSString::from_str(test))
+        } else {
+            let urls = ws.URLsForApplicationsWithBundleIdentifier(&id);
+            if urls.len() != 1 {
+                return Err(BLOCKED);
+            }
+            urls.objectAtIndex(0)
+        };
+        let name = url.path().ok_or(BLOCKED)?.to_string();
+        let path = Path::new(&name);
+        if !url.isFileURL()
+            || path.extension().is_none_or(|s| s != "app")
+            || path.canonicalize().map_err(|_| BLOCKED)? != path
+            || (fixture.is_none()
+                && !path.starts_with("/Applications")
+                && !path.starts_with("/System/Applications"))
+        {
+            return Err(BLOCKED);
+        }
+        let bundle = NSBundle::bundleWithURL(&url).ok_or(BLOCKED)?;
+        if bundle
+            .bundleIdentifier()
+            .is_none_or(|b| b.to_string() != key)
+            || bundle.executableURL().is_none()
+            || !self.running(key)?.is_empty()
+        {
+            return Err(BLOCKED);
+        }
+        let config = NSWorkspaceOpenConfiguration::configuration();
+        config.setActivates(false);
+        config.setCreatesNewApplicationInstance(false);
+        config.setPromptsUserIfNeeded(false);
+        ws.openApplicationAtURL_configuration_completionHandler(&url, &config, None);
+        Ok(())
+    }
+    fn place(
+        &self,
+        key: &str,
+        live: &Live,
+        bounds: Option<Rect>,
+        state: &Option<State>,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<()> {
+        let pid = live.window.pid;
+        let proxy = live.element.as_CFTypeRef() as AXUIElementRef;
+        let check = || {
+            if stop() {
+                return Err(CANCELLED);
+            }
+            if !trusted() {
+                return Err(DENIED);
+            }
+            let mut actual = 0;
+            // The retained element outlives each synchronous call.
+            if unsafe { AXUIElementGetPid(proxy, &mut actual) } != 0
+                || actual != pid as i32
+                || !self.running(key)?.contains(&pid)
+            {
+                return Err(CHANGED);
+            }
+            Ok(())
+        };
+        let current = || {
+            check()?;
+            self.windows(&[pid])?
+                .into_iter()
+                .find(|w| w.element == live.element)
+                .map(|w| w.window)
+                .ok_or(CHANGED)
+        };
+        let now = current()?;
+        if now.bounds != live.window.bounds || now.state != live.window.state {
+            return Err(CHANGED);
+        }
+        if reached(&now, bounds, state) {
+            return Ok(());
+        }
+        if now.state == Some(State::Fullscreen) || state == &Some(State::Fullscreen) {
+            return Err(UNSUPPORTED);
+        }
+        let writable = |name: &str| {
+            check()?;
+            let a = CFString::new(name);
+            let mut yes = 0;
+            if unsafe { AXUIElementIsAttributeSettable(proxy, a.as_concrete_TypeRef(), &mut yes) }
+                != 0
+                || yes == 0
+            {
+                return Err("Window attribute is read-only");
+            }
+            Ok(a)
+        };
+        let write = |name: &str, value: &CFType| {
+            let attr = writable(name)?;
+            if unsafe {
+                AXUIElementSetAttributeValue(
+                    proxy,
+                    attr.as_concrete_TypeRef(),
+                    value.as_CFTypeRef(),
+                )
+            } != 0
+            {
+                return Err(FAILED);
+            }
+            Ok(())
+        };
+        let minimize = state == &Some(State::Minimized);
+        if !minimize && bounds.is_some() {
+            writable("AXPosition")?;
+            writable("AXSize")?;
+        }
+        if minimize || now.state == Some(State::Minimized) {
+            write("AXMinimized", &CFBoolean::from(minimize).as_CFType())?;
+        }
+        if let Some(b) = bounds.filter(|_| !minimize) {
+            let p = CGPoint::new(b.x, b.y);
+            let size = CGSize::new(b.width, b.height);
+            // AXValueCreate copies the typed structures and transfers ownership.
+            let make = |kind, ptr| {
+                let raw = unsafe { AXValueCreate(kind, ptr) };
+                if raw.is_null() {
+                    return Err(FAILED);
+                }
+                Ok(unsafe { CFType::wrap_under_create_rule(raw.cast()) })
+            };
+            let position = make(kAXValueTypeCGPoint, (&p as *const CGPoint).cast())?;
+            let dimensions = make(kAXValueTypeCGSize, (&size as *const CGSize).cast())?;
+            write("AXPosition", &position)?;
+            write("AXSize", &dimensions)?;
+        }
+        for _ in 0..8 {
+            std::thread::sleep(Duration::from_millis(45));
+            if reached(&current()?, bounds, state) {
+                return Ok(());
+            }
+        }
+        Err(FAILED)
     }
 }

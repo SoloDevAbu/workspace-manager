@@ -80,6 +80,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             health,
             detection::detect_running,
+            detection::restore_layout,
+            detection::cancel_restore,
             detection::begin_capture,
             detection::cancel_capture,
             detection::save_capture,

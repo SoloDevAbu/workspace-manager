@@ -1,0 +1,685 @@
+//! A restore owns one immutable snapshot and one worker-local platform session.
+use super::*;
+use crate::platform::{
+    close, reached, Desktop, Display, Live, Operations, Scan, Window, BLOCKED, CANCELLED, TIMEOUT,
+    UNSUPPORTED,
+};
+use std::sync::Mutex;
+const INVALID_LAYOUT: &str = "Invalid or incompatible saved layout";
+const AMBIGUOUS: &str = "No unique window match";
+const MISSING: &str = "Running without an accessible window";
+const LIMIT: usize = 4096;
+type Paths = HashMap<Uuid, String>;
+pub struct Snapshot {
+    key: Uuid,
+    layout: Layout,
+    paths: Paths,
+}
+
+fn valid_rect(b: Rect) -> bool {
+    b.valid().is_some()
+        && b.width <= 100000.
+        && b.height <= 100000.
+        && b.x.abs() <= 1000000.
+        && b.y.abs() <= 1000000.
+}
+fn validate(l: &Layout, os: &str, paths: &Paths) -> Result<()> {
+    let win = os == "Windows";
+    if l.os != os
+        || l.units != if win { "px" } else { "pt" }
+        || win != (l.access == Access::Standard)
+        || l.apps.is_empty()
+        || l.apps.len() > LIMIT
+        || l.displays.len() > 128
+    {
+        return Err(INVALID_LAYOUT);
+    }
+    let mut ids = HashSet::new();
+    let mut owners = HashMap::new();
+    for d in &l.displays {
+        if !ids.insert(d.id)
+            || !valid_rect(d.bounds)
+            || d.work.is_some_and(|b| !valid_rect(b))
+            || d.scale.is_some_and(|s| !(0.1..=16.).contains(&s))
+        {
+            return Err(INVALID_LAYOUT);
+        }
+    }
+    let screens = ids.clone();
+    let mut keys = HashSet::new();
+    let mut count = 0;
+    for a in &l.apps {
+        count += a.windows.len();
+        if count > LIMIT
+            || !ids.insert(a.id)
+            || a.name
+                .iter()
+                .chain(a.identity.iter())
+                .any(|v| v.len() > 1024 || v.chars().any(char::is_control))
+        {
+            return Err(INVALID_LAYOUT);
+        }
+        match a.kind {
+            Kind::Executable if win => {
+                let key = paths.get(&a.id).ok_or(INVALID_LAYOUT)?;
+                if !windows_key(key, a.identity.as_deref()) || !keys.insert(key) {
+                    return Err(INVALID_LAYOUT);
+                }
+            }
+            Kind::Bundle if !win => {
+                let key = a.identity.as_ref().ok_or(INVALID_LAYOUT)?;
+                if !key.contains('.')
+                    || key.split('.').any(|s| {
+                        s.is_empty() || !s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                    })
+                    || !keys.insert(key)
+                {
+                    return Err(INVALID_LAYOUT);
+                }
+            }
+            Kind::Unavailable | Kind::Ambiguous => {}
+            _ => return Err(INVALID_LAYOUT),
+        }
+        for w in &a.windows {
+            if !ids.insert(w.id)
+                || *owners.entry(w.instance).or_insert(a.id) != a.id
+                || w.display.is_some_and(|d| !screens.contains(&d))
+                || w.bounds.is_some_and(|b| !valid_rect(b))
+            {
+                return Err(INVALID_LAYOUT);
+            }
+        }
+    }
+    if ids.iter().any(Uuid::is_nil)
+        || owners.keys().any(|k| k.is_nil() || ids.contains(k))
+        || paths.len()
+            != l.apps
+                .iter()
+                .filter(|a| matches!(a.kind, Kind::Executable))
+                .count()
+    {
+        return Err(INVALID_LAYOUT);
+    }
+    Ok(())
+}
+fn windows_key(path: &str, file: Option<&str>) -> bool {
+    let bytes = path.as_bytes();
+    if !(7..=32767).contains(&bytes.len())
+        || !bytes[0].is_ascii_alphabetic()
+        || &bytes[1..3] != b":\\"
+    {
+        return false;
+    }
+    let tail = &path[3..];
+    !tail
+        .chars()
+        .any(|c| c.is_control() || "/:\"<>|?*".contains(c))
+        && tail
+            .split('\\')
+            .all(|s| !s.is_empty() && !s.ends_with([' ', '.']))
+        && tail.rsplit('\\').next() == file
+        && tail.to_ascii_lowercase().ends_with(".exe")
+}
+pub fn read(db: &Connection, key: Uuid) -> Result<Snapshot> {
+    let (body,private,apps,windows):(String,String,usize,usize)=db.query_row(
+ "SELECT body,locators,apps,windows FROM layouts JOIN snapshots USING(snapshot)
+ WHERE snapshot=? AND version=1 AND length(CAST(body AS BLOB))<=16777216 AND length(CAST(locators AS BLOB))<=4194304",
+ [key.to_string()],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).map_err(|_|INVALID_LAYOUT)?;
+    let layout: Layout = serde_json::from_str(&body).map_err(|_| INVALID_LAYOUT)?;
+    let paths = serde_json::from_str(&private).map_err(|_| INVALID_LAYOUT)?;
+    validate(&layout, Native.name(), &paths)?;
+    if apps != layout.apps.len()
+        || windows != layout.apps.iter().map(|a| a.windows.len()).sum::<usize>()
+    {
+        return Err(INVALID_LAYOUT);
+    }
+    Ok(Snapshot { key, layout, paths })
+}
+
+// Clamp in desktop coordinates. No display index or device name crosses scans.
+fn target(w: &Placement, screens: &[Screen], now: &[Display]) -> Result<Option<Rect>> {
+    if w.state == Some(State::Fullscreen) {
+        return Err(UNSUPPORTED);
+    }
+    if w.state == Some(State::Minimized) {
+        return Ok(None);
+    }
+    let mut b = w.bounds.ok_or(UNSUPPORTED)?;
+    let saved = screens.iter().find(|s| Some(s.id) == w.display);
+    let monitor = now
+        .iter()
+        .find(|d| saved.is_some_and(|s| s.bounds == d.bounds))
+        .or_else(|| now.iter().find(|d| d.primary))
+        .or_else(|| now.first())
+        .ok_or("No safe display")?;
+    let work = monitor.work.unwrap_or(monitor.bounds);
+    if !valid_rect(work) {
+        return Err(UNSUPPORTED);
+    }
+    if w.state == Some(State::Maximized) {
+        return Ok(Some(work));
+    }
+    b.width = b.width.min(work.width);
+    b.height = b.height.min(work.height);
+    b.x =
+        b.x.clamp(work.x, (work.x + work.width - b.width).max(work.x));
+    b.y =
+        b.y.clamp(work.y, (work.y + work.height - b.height).max(work.y));
+    Ok(Some(b))
+}
+
+#[derive(Default, Clone)]
+struct Best {
+    score: u8,
+    index: Option<usize>,
+}
+impl Best {
+    fn consider(&mut self, score: u8, index: usize) {
+        if score > self.score {
+            self.score = score;
+            self.index = Some(index)
+        } else if score == self.score {
+            self.index = None
+        }
+    }
+}
+// Require reciprocal unique choices. Exact placements anchor process groups.
+// Neither enumeration order nor the numeric PID is a tie breaker.
+fn matches(saved: &[Placement], live: &[&Window]) -> Vec<Option<usize>> {
+    let mut result = vec![None; saved.len()];
+    let mut used = vec![false; live.len()];
+    let mut groups = HashMap::new();
+    let mut reverse = HashMap::new();
+    for _ in 0..2 {
+        let mut left = vec![Best::default(); saved.len()];
+        let mut right = vec![Best::default(); live.len()];
+        for (i, s) in saved.iter().enumerate() {
+            if result[i].is_some() {
+                continue;
+            }
+            for (j, w) in live.iter().enumerate() {
+                if used[j]
+                    || groups.get(&s.instance).is_some_and(|p| *p != w.pid)
+                    || reverse.get(&w.pid).is_some_and(|k| *k != s.instance)
+                {
+                    continue;
+                }
+                let pair = s.bounds.zip(w.bounds);
+                let exact = pair.is_some_and(|(a, b)| close(a, b));
+                if saved.len() != live.len() && !exact {
+                    continue;
+                }
+                let size = pair.is_some_and(|(a, b)| {
+                    (a.width - b.width).abs() <= 4. && (a.height - b.height).abs() <= 4.
+                });
+                let same = s.state.is_some() && s.state == w.state;
+                let score = 1 + 8 * exact as u8 + 4 * size as u8 + 2 * same as u8;
+                left[i].consider(score, j);
+                right[j].consider(score, i);
+            }
+        }
+        let mut candidates: Vec<_> = left
+            .iter()
+            .enumerate()
+            .filter_map(|(i, b)| {
+                b.index
+                    .filter(|&j| right[j].index == Some(i))
+                    .map(|j| (i, j))
+            })
+            .collect();
+        // Conflicting instance evidence cannot be resolved by row order.
+        let mut links = HashSet::new();
+        for &(i, j) in &candidates {
+            links.insert((saved[i].instance, live[j].pid));
+        }
+        candidates.retain(|&(i, j)| {
+            !links
+                .iter()
+                .any(|&(k, p)| k == saved[i].instance && p != live[j].pid)
+                && !links
+                    .iter()
+                    .any(|&(k, p)| p == live[j].pid && k != saved[i].instance)
+        });
+        if candidates.is_empty() {
+            break;
+        }
+        for (i, j) in candidates {
+            result[i] = Some(j);
+            used[j] = true;
+            groups.insert(saved[i].instance, live[j].pid);
+            reverse.insert(live[j].pid, saved[i].instance);
+        }
+    }
+    result
+}
+
+#[derive(Serialize, Default)]
+pub struct Outcome {
+    #[serde(skip)]
+    pub placement: Duration,
+    pub rows: Vec<String>,
+    pub failed: usize,
+    pub restored: usize,
+    pub launched: usize,
+    pub confirm: Option<Uuid>,
+}
+impl Outcome {
+    fn issue(&mut self, name: &str, reason: &str) {
+        self.failed += 1;
+        self.rows.push(format!("{name} · {reason}"))
+    }
+}
+struct Approval {
+    token: Uuid,
+    key: Uuid,
+    created: Instant,
+    targets: HashSet<String>,
+}
+static APPROVAL: Mutex<Option<Approval>> = Mutex::new(None);
+
+pub fn execute(
+    snapshot: Snapshot,
+    scan: Scan,
+    allow: Option<Uuid>,
+    fixture: Option<&str>,
+    stop: &dyn Fn() -> bool,
+) -> Result<Outcome> {
+    let desktop = Desktop::start(scan)?;
+    run(snapshot, desktop, allow, fixture, stop)
+}
+fn run(
+    snapshot: Snapshot,
+    desktop: impl Operations,
+    allow: Option<Uuid>,
+    fixture: Option<&str>,
+    stop: &dyn Fn() -> bool,
+) -> Result<Outcome> {
+    let prior = APPROVAL.lock().map_err(|_| BLOCKED)?.take().filter(|a| {
+        Some(a.token) == allow
+            && a.key == snapshot.key
+            && a.created.elapsed() < Duration::from_secs(120)
+    });
+    let mut out = Outcome::default();
+    let mut pending = HashSet::new();
+
+    for a in &snapshot.layout.apps {
+        if stop() {
+            out.issue("Restore", CANCELLED);
+            break;
+        }
+        let name = a.identity.as_deref().unwrap_or("Unknown app");
+        let key = match a.kind {
+            Kind::Executable => &snapshot.paths[&a.id],
+            Kind::Bundle => name,
+            _ => {
+                out.issue("Unknown app", "Identity ambiguous or unavailable");
+                continue;
+            }
+        };
+        if let Some(test) = fixture {
+            if snapshot.layout.apps.len() != 1
+                || if snapshot.layout.os == "Windows" {
+                    key != test
+                } else {
+                    key != "org.example.detectionfixture"
+                }
+            {
+                return Err(BLOCKED);
+            }
+        }
+        let allowed = prior.as_ref().is_some_and(|p| p.targets.contains(key));
+        let pids = match desktop.running(key) {
+            Ok(v) => v,
+            Err(e) => {
+                out.issue(name, e);
+                continue;
+            }
+        };
+        let missing = pids.is_empty();
+        if missing && !allowed {
+            pending.insert(key.to_string());
+            out.issue(name, "Launch requires approval");
+            continue;
+        }
+        let live = if missing {
+            if stop() {
+                out.issue(name, CANCELLED);
+                break;
+            }
+            desktop.launch(key, fixture).and_then(|_| {
+                wait_for(
+                    &desktop,
+                    key,
+                    a.windows.is_empty(),
+                    stop,
+                    Duration::from_secs(5),
+                )
+            })
+        } else {
+            desktop.windows(&pids)
+        };
+        let live = match live {
+            Ok(v) => v,
+            Err(e) => {
+                out.issue(name, e);
+                continue;
+            }
+        };
+        if missing {
+            out.launched += 1;
+            out.rows.push(format!("{name} · Launched"))
+        }
+        if a.windows.is_empty() {
+            if !missing {
+                out.rows.push(format!("{name} · Already running"))
+            }
+            continue;
+        }
+        if fixture.is_some_and(|path| {
+            live.iter()
+                .any(|l| !desktop.fixture_owner(l.window.pid, path))
+        }) {
+            return Err(BLOCKED);
+        }
+        let windows: Vec<_> = live.iter().map(|l| &l.window).collect();
+        let plan = matches(&a.windows, &windows);
+        for (i, w) in a.windows.iter().enumerate() {
+            if stop() {
+                out.issue(name, CANCELLED);
+                break;
+            }
+            let label = format!("{name} #{}", i + 1);
+            let Some(j) = plan[i] else {
+                out.issue(&label, if live.is_empty() { MISSING } else { AMBIGUOUS });
+                continue;
+            };
+            let actual = &live[j];
+
+            let result = target(w, &snapshot.layout.displays, desktop.displays()).and_then(|b| {
+                if actual.window.state == Some(State::Fullscreen) {
+                    return Err(UNSUPPORTED);
+                }
+                let same = reached(&actual.window, b, &w.state);
+                let start = Instant::now();
+                let placed = desktop.place(key, actual, b, &w.state, stop);
+                out.placement += start.elapsed();
+                placed?;
+                Ok(if same { "Already in place" } else { "Restored" })
+            });
+            match result {
+                Ok(message) => {
+                    out.restored += 1;
+                    out.rows.push(format!("{label} · {message}"))
+                }
+                Err(e) => out.issue(&label, e),
+            }
+        }
+    }
+    if !pending.is_empty() && !stop() {
+        let token = Uuid::new_v4();
+        out.confirm = Some(token);
+        *APPROVAL.lock().map_err(|_| BLOCKED)? = Some(Approval {
+            token,
+            key: snapshot.key,
+            created: Instant::now(),
+            targets: pending,
+        });
+    }
+    Ok(out)
+}
+fn wait_for(
+    desktop: &impl Operations,
+    key: &str,
+    app_only: bool,
+    stop: &dyn Fn() -> bool,
+    timeout: Duration,
+) -> Result<Vec<Live>> {
+    let start = Instant::now();
+    while start.elapsed() < timeout {
+        if stop() {
+            return Err(CANCELLED);
+        }
+        std::thread::sleep(Duration::from_millis(150));
+        let Ok(pids) = desktop.running(key) else {
+            continue;
+        };
+        if pids.is_empty() {
+            continue;
+        }
+        if app_only {
+            return Ok(vec![]);
+        }
+        if let Ok(w) = desktop.windows(&pids) {
+            if !w.is_empty() {
+                return Ok(w);
+            }
+        }
+    }
+    Err(TIMEOUT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn rect(x: f64) -> Rect {
+        Rect {
+            x,
+            y: 0.,
+            width: 300.,
+            height: 200.,
+        }
+    }
+    fn data(n: usize) -> (Vec<Placement>, Vec<Window>) {
+        let group = Uuid::new_v4();
+        let mut saved = vec![];
+        let mut live = vec![];
+        for i in 0..n {
+            let bounds = Some(rect(i as f64 * 8. - 800.));
+            saved.push(Placement {
+                id: Uuid::new_v4(),
+                instance: group,
+                display: None,
+                bounds,
+                state: Some(State::Normal),
+                dpi: None,
+                visible: None,
+            });
+            live.push(Window {
+                pid: 55,
+                title: None,
+                bounds,
+                state: Some(State::Normal),
+                visible: None,
+                display: None,
+                dpi: None,
+            })
+        }
+        (saved, live)
+    }
+    #[test]
+    fn reciprocal_groups_and_surplus() {
+        let (mut s, mut l) = data(3);
+        l.reverse();
+        let plan = |s: &[Placement], l: &[Window]| matches(s, &l.iter().collect::<Vec<_>>());
+        assert_eq!(plan(&s, &l), [Some(2), Some(1), Some(0)]);
+        l[0].pid = 66;
+        assert_eq!(plan(&s, &l), [None, None, None]);
+        s[2].instance = Uuid::new_v4();
+        assert_eq!(plan(&s, &l), [Some(2), Some(1), Some(0)]);
+        l[1].bounds = l[2].bounds;
+        assert_eq!(plan(&s, &l), [None, None, Some(0)]);
+        assert_eq!(plan(&s[..1], &l), [None]);
+        assert_eq!(plan(&s[..1], &l[..1]), [Some(0)]);
+        assert_eq!(plan(&s, &[]), [None, None, None]);
+    }
+    #[test]
+    fn geometry_states_and_disconnection() {
+        let (mut s, l) = data(1);
+        let w = &mut s[0];
+        let left = Screen {
+            id: Uuid::new_v4(),
+            bounds: Rect {
+                x: -1000.,
+                width: 1000.,
+                ..rect(0.)
+            },
+            work: None,
+            primary: false,
+            scale: Some(2.),
+        };
+        w.display = Some(left.id);
+        let mut displays = vec![
+            Display {
+                id: None,
+                bounds: rect(0.),
+                work: Some(rect(0.)),
+                primary: true,
+                scale: Some(1.),
+            },
+            Display {
+                id: None,
+                bounds: left.bounds,
+                work: None,
+                primary: false,
+                scale: Some(2.),
+            },
+        ];
+        let screens = [left];
+        assert_eq!(target(w, &screens, &displays).unwrap(), w.bounds);
+        displays.pop();
+        assert_eq!(target(w, &screens, &displays).unwrap(), Some(rect(0.)));
+        assert!(reached(&l[0], w.bounds, &w.state));
+        w.state = Some(State::Maximized);
+        assert_eq!(target(w, &screens, &displays).unwrap(), displays[0].work);
+        w.state = Some(State::Fullscreen);
+        assert_eq!(target(w, &screens, &displays), Err(UNSUPPORTED));
+        w.state = Some(State::Minimized);
+        w.bounds = None;
+        assert_eq!(target(w, &screens, &[]), Ok(None));
+    }
+    #[test]
+    fn untrusted_input() {
+        assert!(windows_key(
+            r"C:\Program Files\Example\Editor.exe",
+            Some("Editor.exe")
+        ));
+        for p in [
+            r"\\host\Editor.exe",
+            r"C:\..\Editor.exe",
+            r"C:\x:Editor.exe",
+            r"C:\evil.cmd",
+            r"C:\Editor.exe /q",
+            r"C:\x\Other.exe",
+        ] {
+            assert!(!windows_key(p, Some("Editor.exe")))
+        }
+        let mut snap = snapshot();
+        assert!(validate(&snap.layout, "macOS", &snap.paths).is_ok());
+        assert!(validate(&snap.layout, "Windows", &snap.paths).is_err());
+        snap.layout.apps[0].identity = Some("../evil".into());
+        assert!(validate(&snap.layout, "macOS", &snap.paths).is_err());
+        snap.layout.apps[0].identity = Some("org.test".into());
+        snap.layout.apps[0].windows = data(1).0;
+        snap.layout.apps[0].windows[0].bounds = Some(rect(f64::NAN));
+        assert!(validate(&snap.layout, "macOS", &snap.paths).is_err());
+    }
+    fn snapshot() -> Snapshot {
+        Snapshot {
+            key: Uuid::new_v4(),
+            paths: Paths::new(),
+            layout: Layout {
+                os: "macOS".into(),
+                units: "pt".into(),
+                access: Access::Accessibility,
+                issues: HashSet::new(),
+                displays: vec![],
+                apps: ["org.existing", "org.missing", "org.denied"]
+                    .map(|id| App {
+                        id: Uuid::new_v4(),
+                        identity: Some(id.into()),
+                        name: None,
+                        kind: Kind::Bundle,
+                        windows: vec![],
+                    })
+                    .into(),
+            },
+        }
+    }
+    struct Fake;
+    impl Operations for Fake {
+        fn start(_: Scan) -> Result<Self> {
+            Ok(Self)
+        }
+        fn displays(&self) -> &[Display] {
+            &[]
+        }
+        fn running(&self, key: &str) -> Result<Vec<u32>> {
+            match key {
+                "org.existing" => Ok(vec![42]),
+                "org.denied" => Err(crate::platform::DENIED),
+                _ => Ok(vec![]),
+            }
+        }
+        fn windows(&self, _: &[u32]) -> Result<Vec<Live>> {
+            Ok(vec![])
+        }
+        fn launch(&self, key: &str, _: Option<&str>) -> Result<()> {
+            assert_eq!(key, "org.missing");
+            Err(BLOCKED)
+        }
+        fn place(
+            &self,
+            _: &str,
+            _: &Live,
+            _: Option<Rect>,
+            _: &Option<State>,
+            _: &dyn Fn() -> bool,
+        ) -> Result<()> {
+            panic!("unrelated window")
+        }
+    }
+    #[test]
+    fn permissions_retry_and_cancellation() {
+        let s = snapshot();
+        let k = s.key;
+        let out = run(s, Fake, None, None, &|| false).unwrap();
+        assert_eq!(out.failed, 2);
+        assert!(out.confirm.is_some());
+        let mut again = snapshot();
+        again.key = k;
+        let next = run(again, Fake, out.confirm, None, &|| false).unwrap();
+        assert!(next.confirm.is_none() && next.rows.iter().any(|r| r.contains(BLOCKED)));
+        assert!(matches!(
+            wait_for(&Fake, "org.missing", false, &|| false, Duration::ZERO),
+            Err(TIMEOUT)
+        ));
+        let stopped = run(snapshot(), Fake, None, None, &|| true).unwrap();
+        assert_eq!(stopped.rows.len(), 1);
+        assert!(matches!(
+            wait_for(
+                &Fake,
+                "org.missing",
+                false,
+                &|| true,
+                Duration::from_secs(1)
+            ),
+            Err(CANCELLED)
+        ));
+    }
+    #[test]
+    fn planning_scale() {
+        for n in [10, 50, 100, 500] {
+            let (s, l) = data(n);
+            let refs: Vec<_> = l.iter().rev().collect();
+            let mut times = vec![];
+            for _ in 0..5 {
+                let start = Instant::now();
+                let plan = matches(&s, &refs);
+                times.push(start.elapsed());
+                assert!(plan.iter().enumerate().all(|(i, j)| *j == Some(n - 1 - i)));
+            }
+            times.sort();
+            println!("{n} windows {:?}", times[2])
+        }
+    }
+}

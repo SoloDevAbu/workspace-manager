@@ -297,7 +297,7 @@ export function RunningApps({
       {!supported ? (
         <p className="center empty">
           Native detection is unavailable here. Open the Windows or macOS app to
-          inspect running windows.
+          inspect and restore windows.
         </p>
       ) : (
         <>

@@ -594,3 +594,19 @@ footer {
     transition: none !important;
   }
 }
+dialog.restore {
+  text-align: left;
+  font-size: 14px;
+  font-weight: 400;
+}
+.restore p,
+.restore footer {
+  margin: 12px 0;
+}
+.restore .guidance {
+  max-height: 46vh;
+  overflow: auto;
+}
+.restore footer {
+  margin-bottom: 0;
+}

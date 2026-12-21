@@ -1,3 +1,4 @@
+import { Restore } from "./Restore";
 import { count } from "./RunningApps";
 import { memo, type RefObject } from "react";
 import { Ellipsis, Star } from "lucide-react";
@@ -61,6 +62,7 @@ export const WorkspaceCard = memo(function WorkspaceCard({
         {date.format(sort === "Created" ? w.created : w.modified)}
       </small>
       <div className="actions">
+        {w.layout && <Restore item={w} />}
         <button
           disabled={busy}
           className="star"

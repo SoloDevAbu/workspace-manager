@@ -39,6 +39,33 @@ def stored_id():
         db.close()
 
 
+root = Path(sandbox.name)
+
+def wait_marker(name):
+    for _ in range(100):
+        if (root / name).exists() and (root / name).stat().st_size:
+            return (root / name).read_text()
+        sleep(0.05)
+    raise SystemExit("::error::Fixture marker missing " + name)
+
+
+def restore_probe(fixture, launch):
+    result = run([*command, "--smoke"], capture_output=True, text=True,
+                 env={**env, "WM_RESTORE_FIXTURE": fixture["WM_RESTORE_FIXTURE"]}, timeout=35)
+    samples = [line.split()[1:] for line in result.stdout.splitlines()
+               if line.startswith("RESTORE_RESULT ")]
+    expected = [["1", "1" if launch else "0", "0"], ["1", "0", "0"]]
+    if ("WORKSPACE_SMOKE_OK" not in result.stdout or result.returncode
+            or [row[:3] for row in samples[-2:]] != expected):
+        print("::error::Restore verification failed, counters", samples)
+        raise SystemExit(1)
+    (root / "check").touch()
+    if wait_marker("verified") != "yes" or wait_marker("starts") != ("11" if launch else "1"):
+        raise SystemExit("::error::Independent fixture geometry or instance count failed")
+    print(f"::notice::Geometry verified independently, launch={launch}, "
+          f"placement {samples[-2][-2]} us, restore {samples[-2][-1]} ms, repeat {samples[-1][-1]} ms")
+
+
 identity = stored_id()
 with controlled_windows(sandbox.name) as fixture:
     reopened = run([*command, "--smoke"], capture_output=True, text=True,
@@ -54,6 +81,10 @@ with controlled_windows(sandbox.name) as fixture:
         mode = "limited" if "PROBE_LIMITED" in markers else "standard or authorized"
         print(f"::notice::Native fixture verified two windows and displays ({mode})")
     reopened.check_returncode()
+    if fixture and mode != "limited":
+        (root / "move").touch()
+        wait_marker("moved")
+        restore_probe(fixture, False)
 if "WORKSPACE_SMOKE_OK" not in reopened.stdout or stored_id() != identity:
     raise SystemExit("Restart persistence failed")
 if fixture:
@@ -61,9 +92,19 @@ if fixture:
         if db.execute("SELECT workspace,apps,windows FROM snapshots").fetchall() != [(identity, 1, 1)]:
             raise SystemExit("Selective capture failed")
     db.close()
-    check = run([*command, "--smoke"], capture_output=True, text=True, env=env, timeout=30, check=True)
-    if "WORKSPACE_SMOKE_OK" not in check.stdout:
-        raise SystemExit("Layout reopening failed")
+    if mode == "limited":
+        check = run([*command, "--smoke"], capture_output=True, text=True, env=env, timeout=30, check=True)
+        if "WORKSPACE_SMOKE_OK" not in check.stdout:
+            raise SystemExit("Layout reopening failed")
+        print("::notice::Placement skipped without Accessibility")
+    else:
+        for marker in ("check", "verified", "moved"):
+            (root / marker).unlink()
+        try:
+            restore_probe(fixture, True)
+        finally:
+            (root / "quit").touch()
+            sleep(0.5)
     print("::notice::Controlled capture reopened successfully")
 sandbox.cleanup()
 print("WORKSPACE_SMOKE_OK")

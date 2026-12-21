@@ -125,11 +125,24 @@ export async function smoke(state: Dashboard & { status: string }) {
       await clearLayout(copy.id, copy.layout.id);
       await changeWorkspace({ kind: "delete", id: copy.id });
       if (!(await loadLayout(first.layout.id)).apps.length) return;
+      if (layout.access !== "Limited") {
+        let result = await restoreLayout(first.layout.id);
+        if (result.confirm)
+          result = await restoreLayout(first.layout.id, result.confirm);
+        if (!result.failed) await restoreLayout(first.layout.id);
+      }
     } else {
       const [token, report] = await beginCapture();
       if (report.apps.length !== 1 || report.apps[0]?.windows.length !== 2)
         return;
-      await saveCapture(token, [{ app: 0, windows: [0] }], first);
+      const index = report.apps[0].windows.findIndex(
+        (w) => w.title === "Detection fixture",
+      );
+      await saveCapture(
+        token,
+        [{ app: 0, windows: [Math.max(0, index)] }],
+        first,
+      );
     }
   }
   document.querySelector<HTMLButtonElement>("#settings")?.click();
@@ -201,3 +214,15 @@ export const loadLayout = (key: string) =>
   invoke<Layout>("load_layout", { key });
 export const clearLayout = (id: string, key: string) =>
   invoke<Workspace>("clear_layout", { id, key });
+
+export type Outcome = {
+  rows: string[];
+  failed: number;
+  restored: number;
+  launched: number;
+  confirm: string | null;
+};
+export const restoreLayout = (key: string, allow?: string) =>
+  invoke<Outcome>("restore_layout", { key, allow: allow ?? null });
+export const cancelRestore = () => invoke<void>("cancel_restore");
+export const nativeDesktop = isTauri;
