@@ -1,3 +1,4 @@
+import { Displays } from "./Displays";
 import { useEffect, useRef, useState } from "react";
 import { Results, rect, count, rows } from "./RunningApps";
 
@@ -247,13 +248,7 @@ export function Saved({ item, finish }: { item: Workspace; finish: Finish }) {
           {(data.access === "Limited" || data.issues.length > 0) && (
             <p>Partial detection at capture</p>
           )}
-          {data.displays.map((d, i) => (
-            <p key={d.id}>
-              Display {i + 1}
-              {d.primary ? " · Primary" : ""} · {rect(d.bounds)} ·{" "}
-              {d.scale ?? "?"}×<small>Work area · {rect(d.work)}</small>
-            </p>
-          ))}
+          <Displays data={data} item={item} />
           {data.apps.map((a) => (
             <details className="guidance" key={a.id}>
               <summary>

@@ -88,7 +88,26 @@ fn displays(scan: &mut Scan) -> HashMap<HMONITOR, usize> {
             }
             indices.insert(handle, scan.report.displays.len());
             let id = text(&info.szDevice);
+            // A PnP interface path is a connection hint, never a guaranteed
+            // panel serial. A dock or port swap can change it.
+            let mut device = DISPLAY_DEVICEW {
+                cb: size_of::<DISPLAY_DEVICEW>() as u32,
+                ..Default::default()
+            };
+            let hint = if EnumDisplayDevicesW(
+                info.szDevice.as_ptr(),
+                0,
+                &mut device,
+                EDD_GET_DEVICE_INTERFACE_NAME,
+            ) != 0
+            {
+                let path = text(&device.DeviceID);
+                (!path.is_empty()).then(|| fingerprint(&path.to_ascii_uppercase()))
+            } else {
+                None
+            };
             scan.report.displays.push(Display {
+                hint,
                 id: (!id.is_empty()).then_some(id),
                 bounds: rect(info.monitorInfo.rcMonitor),
                 work: rect(info.monitorInfo.rcWork).valid(),
@@ -220,7 +239,21 @@ impl Drop for DpiScope {
         }
     }
 }
+fn dpi_scope() -> Result<DpiScope> {
+    let previous =
+        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    if previous.is_null() {
+        return Err("Per-monitor coordinates unavailable");
+    }
+    Ok(DpiScope(previous))
+}
 impl Platform for Native {
+    fn screens(&self) -> Result<Vec<Display>> {
+        let _scope = dpi_scope()?;
+        let mut scan = Scan::new(Access::Standard);
+        displays(&mut scan);
+        Ok(scan.report.displays)
+    }
     fn name(&self) -> &'static str {
         "Windows"
     }
@@ -228,12 +261,7 @@ impl Platform for Native {
         Ok(Scan::new(Access::Standard))
     }
     fn detect(&self, mut scan: Scan) -> Result<Report> {
-        let previous =
-            unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-        if previous.is_null() {
-            return Err("Per-monitor coordinates unavailable");
-        }
-        let _scope = DpiScope(previous);
+        let _scope = dpi_scope()?;
         let monitors = displays(&mut scan);
         let mut handles = Vec::<HWND>::new();
         // Only the synchronous callback borrows this vector.
@@ -356,12 +384,7 @@ impl Operations for Desktop {
         executable(pid).as_deref() == Some(path)
     }
     fn start(mut scan: Scan) -> Result<Self> {
-        let prior =
-            unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-        if prior.is_null() {
-            return Err(FAILED);
-        }
-        let dpi = DpiScope(prior);
+        let dpi = dpi_scope()?;
         let monitors = displays(&mut scan);
         Ok(Self {
             _dpi: dpi,

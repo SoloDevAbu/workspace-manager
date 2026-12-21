@@ -129,7 +129,17 @@ export async function smoke(state: Dashboard & { status: string }) {
       await changeWorkspace({ kind: "delete", id: copy.id });
       if (!(await loadLayout(first.layout.id)).apps.length) return;
       if (layout.access !== "Limited") {
-        let result = await restoreLayout(first.layout.id);
+        const preview = layout.mapping;
+        if (!preview?.routes.length) return;
+        let result = await restoreLayout(
+          first.layout.id,
+          undefined,
+          undefined,
+          {
+            revision: preview.revision,
+            choices: preview.routes.map((r) => r.to),
+          },
+        );
         if (result.confirm)
           result = await restoreLayout(first.layout.id, result.confirm);
         if (!result.failed) await restoreLayout(first.layout.id);
@@ -185,7 +195,13 @@ export function requestAccessibility() {
   return invoke<void>("request_accessibility");
 }
 
+export type Mapping = { revision: string; choices: (number | null)[] };
 export type Layout = Pick<Report, "issues" | "access"> & {
+  mapping?: {
+    revision: string;
+    current: Report["displays"];
+    routes: { to: number; reason: string }[];
+  };
   os: string;
   units: string;
   displays: (Omit<Report["displays"][number], "id"> & { id: string })[];
@@ -237,7 +253,14 @@ export const restoreLayout = (
   key: string,
   allow?: string,
   run = crypto.randomUUID(),
-) => invoke<Outcome>("restore_layout", { key, allow: allow ?? null, run });
+  mapping?: Mapping,
+) =>
+  invoke<Outcome>("restore_layout", {
+    key,
+    allow: allow ?? null,
+    run,
+    mapping: mapping ?? null,
+  });
 export const cancelRestore = (run: string) =>
   invoke<void>("cancel_restore", { run });
 export const nativeDesktop = isTauri;

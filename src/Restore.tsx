@@ -4,11 +4,18 @@ import {
   restoreLayout,
   nativeDesktop,
   type Outcome,
+  type Mapping,
 } from "./native";
 import { count } from "./RunningApps";
 import type { Workspace } from "./model";
 
-export function Restore({ item }: { item: Workspace }) {
+export function Restore({
+  item,
+  mapping,
+}: {
+  item: Workspace;
+  mapping?: Mapping | undefined;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [active, show] = useState(false);
   const [result, set] = useState<Outcome>();
@@ -25,7 +32,7 @@ export function Restore({ item }: { item: Workspace }) {
     set(undefined);
     try {
       operation.current = crypto.randomUUID();
-      set(await restoreLayout(key, allow, operation.current));
+      set(await restoreLayout(key, allow, operation.current, mapping));
     } catch (e) {
       warn(typeof e === "string" ? e : "Restore failed");
     }

@@ -51,7 +51,7 @@ impl Platform for Native {
         }
         Ok(())
     }
-    fn prepare(&self) -> Result<Scan> {
+    fn screens(&self) -> Result<Vec<Display>> {
         let mtm = MainThreadMarker::new().ok_or("Main thread required")?;
         let mut scan = Scan::new(Access::Limited);
         let screens = NSScreen::screens(mtm);
@@ -69,6 +69,18 @@ impl Platform for Native {
                     .unwrap_or(scan.report.displays.is_empty());
                 let scale = screen.backingScaleFactor();
                 scan.report.displays.push(Display {
+                    hint: number.and_then(|n| {
+                        let d = CGDisplay::new(n);
+                        let serial = d.serial_number();
+                        (serial != 0 && serial != u32::MAX).then(|| {
+                            fingerprint(&format!(
+                                "mac:{}:{}:{}",
+                                d.vendor_number(),
+                                d.model_number(),
+                                serial
+                            ))
+                        })
+                    }),
                     id: number.map(|id| id.to_string()),
                     primary,
                     bounds: frame(screen.frame(), top),
@@ -77,6 +89,11 @@ impl Platform for Native {
                 });
             }
         }
+        Ok(scan.report.displays)
+    }
+    fn prepare(&self) -> Result<Scan> {
+        let mut scan = Scan::new(Access::Limited);
+        scan.report.displays = self.screens()?;
         let apps = NSWorkspace::sharedWorkspace().runningApplications();
         for index in 0..apps.len() {
             let app = apps.objectAtIndex(index);

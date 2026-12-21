@@ -3,6 +3,7 @@ use std::{
     time::Duration,
 };
 use workspace_manager::platform::{Native, Platform, Report, Result};
+use workspace_manager::{capture::monitors, platform::Display};
 
 // A worker owns this lock until all native calls finish, including after a
 // webview is closed. A second client cannot queue an overlapping scan.
@@ -179,8 +180,13 @@ pub async fn save_capture(
     .await
 }
 #[tauri::command]
-pub async fn load_layout(window: tauri::WebviewWindow, key: Uuid) -> Result<capture::Layout> {
-    super::with_db(window, move |db| capture::load(db, key)).await
+pub async fn load_layout(window: tauri::WebviewWindow, key: Uuid) -> Result<monitors::Details> {
+    let layout = super::with_db(window.clone(), move |db| capture::load(db, key)).await?;
+    tauri::async_runtime::spawn_blocking(move || {
+        monitors::details(layout, key, inventory(&window).unwrap_or_default())
+    })
+    .await
+    .map_err(|_| "Displays unavailable")?
 }
 #[tauri::command]
 pub async fn clear_layout(window: tauri::WebviewWindow, id: Uuid, key: Uuid) -> Result<Workspace> {
@@ -188,10 +194,22 @@ pub async fn clear_layout(window: tauri::WebviewWindow, id: Uuid, key: Uuid) -> 
 }
 
 fn prepare(window: &tauri::WebviewWindow) -> Result<workspace_manager::platform::Scan> {
+    on_main(window, || Native.prepare())
+}
+fn inventory(_window: &tauri::WebviewWindow) -> Result<Vec<Display>> {
+    #[cfg(target_os = "macos")]
+    return on_main(_window, || Native.screens());
+    #[cfg(not(target_os = "macos"))]
+    Native.screens()
+}
+fn on_main<T: Send + 'static>(
+    window: &tauri::WebviewWindow,
+    task: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
     let (send, receive) = mpsc::sync_channel(1);
     window
         .run_on_main_thread(move || {
-            let _ = send.send(Native.prepare());
+            let _ = send.send(task());
         })
         .map_err(|_| "Desktop unavailable")?;
     receive
@@ -271,6 +289,7 @@ pub async fn restore_layout(
     window: tauri::WebviewWindow,
     key: Uuid,
     allow: Option<Uuid>,
+    mapping: Option<monitors::Overrides>,
     run: Uuid,
 ) -> Result<Outcome> {
     if window.label() != "main" {
@@ -293,7 +312,15 @@ pub async fn restore_layout(
         };
         let start = std::time::Instant::now();
         let stop = || flag.load(Ordering::Acquire) || std::time::Instant::now() >= deadline;
-        let result = restore::execute(snapshot, seed, allow, fixture.as_deref(), &stop);
+        let result = restore::execute(
+            snapshot,
+            seed,
+            allow,
+            fixture.as_deref(),
+            &stop,
+            mapping,
+            &|| inventory(&window),
+        );
         if super::smoke_mode() {
             match &result {
                 Ok(out) => println!(

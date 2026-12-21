@@ -38,6 +38,9 @@ fn validate(l: &Layout, os: &str, paths: &Paths) -> Result<()> {
     let mut owners = HashMap::new();
     for d in &l.displays {
         if !ids.insert(d.id)
+            || d.hint
+                .as_ref()
+                .is_some_and(|h| h.len() != 64 || !h.bytes().all(|b| b.is_ascii_hexdigit()))
             || !valid_rect(d.bounds)
             || d.work.is_some_and(|b| !valid_rect(b))
             || d.scale.is_some_and(|s| !(0.1..=16.).contains(&s))
@@ -134,38 +137,6 @@ pub fn read(db: &Connection, key: Uuid) -> Result<Snapshot> {
         return Err(INVALID_LAYOUT);
     }
     Ok(Snapshot { key, layout, paths })
-}
-
-// Clamp in desktop coordinates. No display index or device name crosses scans.
-fn target(w: &Placement, screens: &[Screen], now: &[Display]) -> Result<Option<Rect>> {
-    if w.state == Some(State::Fullscreen) {
-        return Err(UNSUPPORTED);
-    }
-    if w.state == Some(State::Minimized) {
-        return Ok(None);
-    }
-    let mut b = w.bounds.ok_or(UNSUPPORTED)?;
-    let saved = screens.iter().find(|s| Some(s.id) == w.display);
-    let monitor = now
-        .iter()
-        .find(|d| saved.is_some_and(|s| s.bounds == d.bounds))
-        .or_else(|| now.iter().find(|d| d.primary))
-        .or_else(|| now.first())
-        .ok_or("No safe display")?;
-    let work = monitor.work.unwrap_or(monitor.bounds);
-    if !valid_rect(work) {
-        return Err(UNSUPPORTED);
-    }
-    if w.state == Some(State::Maximized) {
-        return Ok(Some(work));
-    }
-    b.width = b.width.min(work.width);
-    b.height = b.height.min(work.height);
-    b.x =
-        b.x.clamp(work.x, (work.x + work.width - b.width).max(work.x));
-    b.y =
-        b.y.clamp(work.y, (work.y + work.height - b.height).max(work.y));
-    Ok(Some(b))
 }
 
 #[derive(Default, Clone)]
@@ -341,9 +312,11 @@ pub fn execute(
     allow: Option<Uuid>,
     fixture: Option<&str>,
     stop: &dyn Fn() -> bool,
+    mapping: Option<monitors::Overrides>,
+    inventory: &dyn Fn() -> Result<Vec<Display>>,
 ) -> Result<Outcome> {
     let desktop = Desktop::start(scan)?;
-    run(snapshot, desktop, allow, fixture, stop)
+    run(snapshot, desktop, allow, fixture, stop, mapping, inventory)
 }
 fn run(
     snapshot: Snapshot,
@@ -351,6 +324,8 @@ fn run(
     allow: Option<Uuid>,
     fixture: Option<&str>,
     stop: &dyn Fn() -> bool,
+    mapping: Option<monitors::Overrides>,
+    inventory: &dyn Fn() -> Result<Vec<Display>>,
 ) -> Result<Outcome> {
     let prior = APPROVAL.lock().map_err(|_| BLOCKED)?.take().filter(|a| {
         Some(a.token) == allow
@@ -358,6 +333,14 @@ fn run(
             && a.created.elapsed() < Duration::from_secs(120)
     });
     let mut out = Outcome::default();
+    let screens = monitors::Plan::new(&snapshot.layout, snapshot.key, desktop.displays(), mapping)?;
+    let mut guard = monitors::Guard::default();
+    if screens.adjusted() {
+        out.rows.push(
+            "Adjusted to current work areas. Shared displays tile normal windows by source screen."
+                .into(),
+        )
+    }
     let mut pending = HashSet::new();
 
     for a in &snapshot.layout.apps {
@@ -440,7 +423,16 @@ fn run(
             return Err(BLOCKED);
         }
         let windows: Vec<_> = live.iter().map(|l| &l.window).collect();
-        let plan = matches(&a.windows, &windows);
+        let targets: Vec<_> = a.windows.iter().map(|w| screens.target(w)).collect();
+        let mut adapted = std::borrow::Cow::Borrowed(a.windows.as_slice());
+        for (i, t) in targets.iter().enumerate() {
+            if let Ok(Some(b)) = t {
+                if Some(*b) != a.windows[i].bounds {
+                    adapted.to_mut()[i].bounds = Some(*b)
+                }
+            }
+        }
+        let plan = matches(&adapted, &windows);
         for (i, w) in a.windows.iter().enumerate() {
             if stop() {
                 out.issue(name, CANCELLED);
@@ -453,12 +445,18 @@ fn run(
             };
             let actual = &live[j];
 
-            let result = target(w, &snapshot.layout.displays, desktop.displays()).and_then(|b| {
+            let result = targets[i].and_then(|b| {
                 if actual.window.state == Some(State::Fullscreen) {
                     return Err(UNSUPPORTED);
                 }
                 let same = reached(&actual.window, b, &w.state);
                 let start = Instant::now();
+                if !same {
+                    guard.check(desktop.displays(), inventory)?;
+                    if stop() {
+                        return Err(CANCELLED);
+                    }
+                }
                 let placed = desktop.place(key, actual, b, &w.state, stop);
                 out.placement += start.elapsed();
                 placed?;
@@ -580,6 +578,7 @@ mod tests {
         let (mut s, l) = data(1);
         let w = &mut s[0];
         let left = Screen {
+            hint: None,
             id: Uuid::new_v4(),
             bounds: Rect {
                 x: -1000.,
@@ -593,6 +592,7 @@ mod tests {
         w.display = Some(left.id);
         let mut displays = vec![
             Display {
+                hint: None,
                 id: None,
                 bounds: rect(0.),
                 work: Some(rect(0.)),
@@ -600,6 +600,7 @@ mod tests {
                 scale: Some(1.),
             },
             Display {
+                hint: None,
                 id: None,
                 bounds: left.bounds,
                 work: None,
@@ -607,7 +608,11 @@ mod tests {
                 scale: Some(2.),
             },
         ];
-        let screens = [left];
+        let mut screens = snapshot().layout;
+        screens.displays.push(left);
+        let target = |w: &Placement, l: &Layout, d: &[Display]| {
+            monitors::Plan::new(l, Uuid::nil(), d, None)?.target(w)
+        };
         assert_eq!(target(w, &screens, &displays).unwrap(), w.bounds);
         displays.pop();
         assert_eq!(target(w, &screens, &displays).unwrap(), Some(rect(0.)));
@@ -705,12 +710,15 @@ mod tests {
     fn permissions_retry_and_cancellation() {
         let s = snapshot();
         let k = s.key;
-        let out = run(s, Fake, None, None, &|| false).unwrap();
+        let out = run(s, Fake, None, None, &|| false, None, &|| Ok(vec![])).unwrap();
         assert_eq!(out.failed, 2);
         assert!(out.confirm.is_some());
         let mut again = snapshot();
         again.key = k;
-        let next = run(again, Fake, out.confirm, None, &|| false).unwrap();
+        let next = run(again, Fake, out.confirm, None, &|| false, None, &|| {
+            Ok(vec![])
+        })
+        .unwrap();
         assert!(next.confirm.is_none() && next.rows.iter().any(|r| r.contains(BLOCKED)));
         assert!(matches!(
             wait_for(&Fake, "org.missing", false, &|| false, Duration::ZERO),
@@ -726,7 +734,7 @@ mod tests {
             ),
             Err(crate::platform::DENIED)
         ));
-        let stopped = run(snapshot(), Fake, None, None, &|| true).unwrap();
+        let stopped = run(snapshot(), Fake, None, None, &|| true, None, &|| Ok(vec![])).unwrap();
         assert_eq!(stopped.rows.len(), 1);
         assert!(matches!(
             wait_for(

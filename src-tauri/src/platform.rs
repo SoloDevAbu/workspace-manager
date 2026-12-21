@@ -13,6 +13,9 @@ pub trait Platform {
     fn name(&self) -> &'static str;
     // AppKit metadata must be copied on the main thread before the worker runs.
     fn prepare(&self) -> Result<Scan>;
+    fn screens(&self) -> Result<Vec<Display>> {
+        Err("Displays unavailable")
+    }
     fn detect(&self, scan: Scan) -> Result<Report>;
     fn authorized(&self) -> bool {
         true
@@ -64,8 +67,19 @@ impl Rect {
     }
 }
 
-#[derive(Clone, Serialize)]
+pub fn fingerprint(value: &str) -> String {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write;
+    let mut digest = String::with_capacity(64);
+    for b in Sha256::digest(value.as_bytes()) {
+        write!(digest, "{b:02x}").unwrap();
+    }
+    digest
+}
+#[derive(Clone, Serialize, PartialEq, Debug)]
 pub struct Display {
+    #[serde(skip)]
+    pub hint: Option<String>,
     pub id: Option<String>,
     pub bounds: Rect,
     pub work: Option<Rect>,

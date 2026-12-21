@@ -23,7 +23,12 @@ test("restore confirmation is explicit and single use, with retry and cancellati
       __TAURI_INTERNALS__: {
         invoke: (
           command: string,
-          args: { run?: string; allow?: string | null; key?: string },
+          args: {
+            mapping?: { revision: string; choices: (number | null)[] };
+            run?: string;
+            allow?: string | null;
+            key?: string;
+          },
         ) => {
           switch (command) {
             case "health":
@@ -46,19 +51,53 @@ test("restore confirmation is explicit and single use, with retry and cancellati
                   ],
                 },
               ]);
-            case "load_layout":
+            case "load_layout": {
+              const screen = (
+                x: number,
+                width: number,
+                height: number,
+                scale: number,
+              ) => ({
+                id: String(x),
+                bounds: { x, y: 0, width, height },
+                work: { x, y: 0, width, height: height - 40 },
+                primary: x === 0,
+                scale,
+              });
               return Promise.resolve({
                 os: "Windows",
                 units: "px",
                 apps: [],
-                displays: [],
+                displays: [
+                  screen(0, 2560, 1440, 1.5),
+                  screen(-1080, 1080, 1920, 1),
+                ],
+                mapping: {
+                  current: [
+                    screen(0, 1920, 1080, 1),
+                    screen(1920, 1920, 1080, 1),
+                  ],
+                  revision: "dock",
+                  routes: [
+                    { to: 0, reason: "Identified" },
+                    { to: 1, reason: "Unmatched" },
+                  ],
+                },
                 issues: [],
               });
+            }
             case "cancel_restore":
               if (args.run === current) cancel();
               return Promise.resolve();
             case "restore_layout": {
               n++;
+              if (
+                n <= 3
+                  ? args.mapping != null
+                  : args.mapping?.revision !== "dock" ||
+                    JSON.stringify(args.mapping.choices) !== "[null,0]"
+              )
+                throw Error();
               if (!args.run || args.run === current) throw Error();
               current = args.run;
               if (
@@ -116,6 +155,13 @@ test("restore confirmation is explicit and single use, with retry and cancellati
     await page.screenshot({ path: "docs/screenshots/restored.png" });
   await click("Done");
   await click("Design studio");
+  const route = page.getByRole("combobox", { name: "Display 2" });
+  await expect(route).toHaveValue("");
+  await page.getByText("2 · 1080×1920").click();
+  await expect(page.getByText(/Portrait/)).toBeVisible();
+  if (process.env.MONITOR_SCREENSHOT)
+    await page.screenshot({ path: "docs/screenshots/monitors.png" });
+  await route.selectOption("0");
   await click("Restore");
   await expect(page.getByText("Restoring windows…")).toBeVisible();
   await click("Cancel");
