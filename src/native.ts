@@ -1,3 +1,4 @@
+import type { Report } from "./detection";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import {
   blank,
@@ -77,7 +78,7 @@ export async function health() {
 }
 
 // Only requested by the debug executable in an isolated temporary directory.
-export async function smoke(state: Dashboard) {
+export async function smoke(state: Dashboard & { status: string }) {
   const first = state.items[0];
   if (!first) {
     const a = await changeWorkspace({
@@ -105,6 +106,8 @@ export async function smoke(state: Dashboard) {
     state.prefs.sort !== "Name"
   )
     return;
+  if (first && ["Ready · Windows", "Ready · macOS"].includes(state.status))
+    await detectRunning();
   document.querySelector<HTMLButtonElement>("#settings")?.click();
   requestAnimationFrame(() => {
     if (
@@ -113,4 +116,23 @@ export async function smoke(state: Dashboard) {
     )
       void invoke("smoke_complete");
   });
+}
+
+// Share simultaneous requests. When the page that started a scan has gone
+// away, wait for its worker to finish, discard the result and take a fresh scan.
+let pending: { task: Promise<Report>; owner?: AbortSignal } | undefined;
+export async function detectRunning(owner?: AbortSignal): Promise<Report> {
+  if (!isTauri()) throw Error("Native detection unavailable");
+  if (pending?.owner?.aborted) await pending.task.catch(() => undefined);
+  if (owner?.aborted) throw Error("Scan cancelled");
+  pending ??= {
+    owner,
+    task: invoke<Report>("detect_running").finally(() => {
+      pending = undefined;
+    }),
+  };
+  return pending.task;
+}
+export function requestAccessibility() {
+  return invoke<void>("request_accessibility");
 }

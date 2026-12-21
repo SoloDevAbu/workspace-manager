@@ -16,3 +16,32 @@ The main-window commands take no user paths, SQL or shell arguments. The app-loc
 - platform.rs selects Windows or macOS at compile time. Add separate window enumeration and placement, monitor topology and application launch interfaces as each gains a consumer. Keep native handles inside their adapters. Convert coordinates and per-monitor scale at the boundary.
 - Keep shortcut registration and background service lifetimes in the native application. Future scheduling and recovery should invoke the same workspace operations with explicit cancellation and partial-failure reporting.
 - Keep IPC contracts adjacent to src/native.ts and share domain types and utilities when multiple consumers need them. Avoid mirroring native mutable state in a second global store.
+
+## Phase 2 detection
+
+Opening Running Apps or selecting Refresh sends a parameterless detect_running command. The main local WebView alone may call it. The UI shares a pending request, discards abandoned responses and clears the previous report on refresh. A Rust try-lock rejects overlap. There is no startup enumeration, polling, database write, telemetry or persistent detection cache. The debug smoke harness explicitly exercises enumeration on its untimed restart. Search and state filtering are local.
+
+The platform trait separates brief main-thread preparation from worker enumeration. The worker allows two seconds for main-thread dispatch. Rust groups instances before serialization. Each report owns its process list, window records, display list, access mode and a set of recoverable issues. Properties with insufficient evidence are optional. Raw window handles, AX objects and full paths stay on the native side. No window reference survives a scan. UI row indices and display indices are meaningful only in the current report.
+
+### Windows
+
+EnumWindows collects desktop top-level handles. Exclude the current process, invisible and DWM-cloaked windows, the shell desktop, taskbars, WorkerW, shell core windows, popup menus and tooltips. Exclude owned, tool and no-activate windows unless they explicitly request taskbar presence with WS_EX_APPWINDOW. Helper and background processes without qualifying windows do not become apps. Minimized and untitled windows remain eligible. Visible denotes the WS_VISIBLE flag, not freedom from occlusion. An unavailable cloak query produces partial results.
+
+Group by lowercased full image path within the scan. Only the executable filename and stem leave Rust. OpenProcess requests limited query rights once per PID and closes the handle. Inaccessible images fall back to distinct PID groups with unavailable identity. PID checks before and after reading metadata reject vanished or reassigned windows. GetWindowTextW reads the cross-process caption with a fixed buffer, without sending control-text messages or reading process memory. No elevation is requested. Hosted or packaged apps sharing an executable can be grouped together. File renames and updates can change identity.
+
+### macOS
+
+Main-thread NSWorkspace supplies regular, nonterminated applications including those with no reported windows. Bundle ID groups instances with a PID-only fallback. NSScreen supplies monitor metadata. No Objective-C objects cross to the worker. AXIsProcessTrusted checks without prompting. Only the separate user action invokes AXIsProcessTrustedWithOptions with prompting enabled. Every refresh checks authorization. Revocation detected during enumeration discards privileged rows before fallback. Already displayed data is a point-in-time view until refresh or navigation.
+
+Authorized detection reads AXWindows and batches each window's title, position, size, minimized and fullscreen attributes. AX proxies use 120 ms messaging timeouts. Further queries stop after a 450 ms per-app budget and a five-second scan budget checked between calls. A slow or disappearing app can fall back to Quartz. Create/Copy references use owned Core Foundation wrappers. Limited mode uses CGWindowListCopyWindowInfo for on-screen layer-zero bounds and owner IDs of eligible apps. It never reads Quartz names, requests screen images or asks for Screen Recording. Avoid mixing AX and Quartz rows for the same process.
+
+Other Spaces, fullscreen transitions, protected windows, hidden apps and incomplete AX implementations can omit windows or attributes. An unknown state is distinct from normal. Quartz fallback cannot establish minimized or fullscreen state. The inventory can change during a scan. Neither platform treats a PID, caption, display ID or a native handle as a durable restoration key.
+
+### Geometry
+
+All rectangles are signed desktop coordinates measured from the primary display's upper left. X increases rightward, Y downward. Origins may be negative. The rectangle holds position plus width and height, with no global scale multiplication.
+
+- Windows uses physical desktop pixels on a per-monitor-aware worker. GetWindowRect may include invisible resize borders. Minimized bounds are omitted to avoid shell sentinel positions. MonitorFromWindow selects the associated display. Monitor scale is effective DPI divided by 96. Window DPI depends on the owning app's awareness.
+- macOS uses logical points. AX and Quartz already use top-left coordinates. For both AppKit frame and visibleFrame use primary height minus the original Y and height. Backing scale describes local conversion to pixels. Determine the associated display by greatest positive overlap. A fully off-desktop window can have no association.
+
+Monitor records describe active desktop surfaces. Mirrored displays may appear as one surface. Mixed-scale conversion must be performed relative to each display. No placement or restoration is implemented.

@@ -1,7 +1,9 @@
+import { RunningApps } from "./RunningApps";
 import { WorkspaceCard } from "./WorkspaceCard";
 import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import {
   Layers3,
+  AppWindow,
   LayoutGrid,
   Star,
   Settings,
@@ -250,6 +252,7 @@ function Shell({ initial }: { initial: State }) {
             [
               ["All Workspaces", LayoutGrid],
               ["Favorites", Star],
+              ["Running Apps", AppWindow],
               ["Settings", Settings],
             ] as const
           ).map(([name, Icon]) => (
@@ -274,99 +277,106 @@ function Shell({ initial }: { initial: State }) {
           if (menu) popup(undefined);
         }}
       >
-        <header>
-          <h1>{page}</h1>
-          {!settings && (items.length > 0 || favorites) && create}
-        </header>
-        {error && !modal && <p role="alert">{error}</p>}
-        {settings ? (
-          <section className="options">
-            <h2>Appearance</h2>
-            <div className="switch">
-              {themes.map((theme) => (
-                <button
-                  key={theme}
-                  aria-pressed={prefs.theme === theme}
-                  onClick={() => prefer({ theme })}
-                >
-                  {theme}
-                </button>
-              ))}
-            </div>
-            <h2>Dashboard view</h2>
-            {toggle}
-            <h2>Default sorting</h2>
-            {sort}
-          </section>
+        {page === "Running Apps" ? (
+          <RunningApps status={initial.status} />
         ) : (
           <>
-            <div className="toolbar">
-              <label className="search">
-                <Search />
-                <input
-                  aria-label="Search workspaces"
-                  type="search"
-                  value={query}
-                  onChange={(e) => {
-                    search(e.target.value);
-                    show(48);
-                  }}
-                  placeholder="Search workspaces"
-                />
-              </label>
-              {sort}
-              {toggle}
-            </div>
-            {!results.length ? (
-              <section className="center empty">
-                <div className="stack">
-                  {query ? <Search /> : favorites ? <Star /> : <Folder />}
+            {" "}
+            <header>
+              <h1>{page}</h1>
+              {!settings && (items.length > 0 || favorites) && create}
+            </header>
+            {error && !modal && <p role="alert">{error}</p>}
+            {settings ? (
+              <section className="options">
+                <h2>Appearance</h2>
+                <div className="switch">
+                  {themes.map((theme) => (
+                    <button
+                      key={theme}
+                      aria-pressed={prefs.theme === theme}
+                      onClick={() => prefer({ theme })}
+                    >
+                      {theme}
+                    </button>
+                  ))}
                 </div>
-                <h2>
-                  {query
-                    ? "No matching workspaces"
-                    : favorites
-                      ? "No favorites yet"
-                      : "No workspaces yet"}
-                </h2>
-                <p>
-                  {query
-                    ? "Try another name or description."
-                    : favorites
-                      ? "Select the star on a workspace to keep it here."
-                      : "Create a workspace to organize your projects."}
-                </p>
-                {query ? (
-                  <button onClick={() => search("")}>Clear search</button>
-                ) : favorites ? (
-                  <button onClick={() => navigate("All Workspaces")}>
-                    Browse workspaces
-                  </button>
-                ) : (
-                  create
-                )}
+                <h2>Dashboard view</h2>
+                {toggle}
+                <h2>Default sorting</h2>
+                {sort}
               </section>
             ) : (
-              <div className={"cards " + prefs.view}>
-                {results.slice(0, limit).map((w) => (
-                  <WorkspaceCard
-                    key={w.id}
-                    w={w}
-                    sort={prefs.sort}
-                    busy={busy}
-                    expanded={menu?.item.id === w.id}
-                    change={change}
-                    more={more}
-                    trigger={trigger}
-                    dialog={dialog}
-                  />
-                ))}
-              </div>
-            )}
-            {results.length > limit && (
-              <button className="load" onClick={() => show(limit + 48)}>
-                Show more ({results.length - limit})
-              </button>
+              <>
+                <div className="toolbar">
+                  <label className="search">
+                    <Search />
+                    <input
+                      aria-label="Search workspaces"
+                      type="search"
+                      value={query}
+                      onChange={(e) => {
+                        search(e.target.value);
+                        show(48);
+                      }}
+                      placeholder="Search workspaces"
+                    />
+                  </label>
+                  {sort}
+                  {toggle}
+                </div>
+                {!results.length ? (
+                  <section className="center empty">
+                    <div className="stack">
+                      {query ? <Search /> : favorites ? <Star /> : <Folder />}
+                    </div>
+                    <h2>
+                      {query
+                        ? "No matching workspaces"
+                        : favorites
+                          ? "No favorites yet"
+                          : "No workspaces yet"}
+                    </h2>
+                    <p>
+                      {query
+                        ? "Try another name or description."
+                        : favorites
+                          ? "Select the star on a workspace to keep it here."
+                          : "Create a workspace to organize your projects."}
+                    </p>
+                    {query ? (
+                      <button onClick={() => search("")}>Clear search</button>
+                    ) : favorites ? (
+                      <button onClick={() => navigate("All Workspaces")}>
+                        Browse workspaces
+                      </button>
+                    ) : (
+                      create
+                    )}
+                  </section>
+                ) : (
+                  <div className={"cards " + prefs.view}>
+                    {results.slice(0, limit).map((w) => (
+                      <WorkspaceCard
+                        key={w.id}
+                        w={w}
+                        sort={prefs.sort}
+                        busy={busy}
+                        expanded={menu?.item.id === w.id}
+                        change={change}
+                        more={more}
+                        trigger={trigger}
+                        dialog={dialog}
+                      />
+                    ))}
+                  </div>
+                )}
+                {results.length > limit && (
+                  <button className="load" onClick={() => show(limit + 48)}>
+                    Show more ({results.length - limit})
+                  </button>
+                )}
+              </>
             )}
           </>
         )}
