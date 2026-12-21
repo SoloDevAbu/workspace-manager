@@ -131,6 +131,7 @@ export async function smoke(state: Dashboard & { status: string }) {
       if (layout.access !== "Limited") {
         const preview = layout.mapping;
         if (!preview?.routes.length) return;
+        const owner = first.resources ? first.id : undefined;
         let result = await restoreLayout(
           first.layout.id,
           undefined,
@@ -139,9 +140,17 @@ export async function smoke(state: Dashboard & { status: string }) {
             revision: preview.revision,
             choices: preview.routes.map((r) => r.to),
           },
+          owner,
         );
+        if (owner && !result.review) return;
         if (result.confirm)
-          result = await restoreLayout(first.layout.id, result.confirm);
+          result = await restoreLayout(
+            first.layout.id,
+            result.confirm,
+            undefined,
+            undefined,
+            owner,
+          );
         if (!result.failed) await restoreLayout(first.layout.id);
       }
     } else {
@@ -243,6 +252,7 @@ export const clearLayout = (id: string, key: string) =>
   invoke<Workspace>("clear_layout", { id, key });
 
 export type Outcome = {
+  review?: boolean;
   rows: string[];
   failed: number;
   restored: number;
@@ -250,17 +260,37 @@ export type Outcome = {
   confirm: string | null;
 };
 export const restoreLayout = (
-  key: string,
+  key: string | null,
   allow?: string,
   run = crypto.randomUUID(),
   mapping?: Mapping,
+  workspace?: string,
 ) =>
   invoke<Outcome>("restore_layout", {
     key,
     allow: allow ?? null,
     run,
     mapping: mapping ?? null,
+    workspace: workspace ?? null,
   });
 export const cancelRestore = (run: string) =>
   invoke<void>("cancel_restore", { run });
 export const nativeDesktop = isTauri;
+
+export type Resource = {
+  kind: string;
+  target: string;
+  directory: string;
+  name: string;
+  enabled: boolean;
+  delay: number;
+  skip: boolean;
+  code: boolean;
+  new_window: boolean;
+};
+export const getResources = (id: string) =>
+  invoke<[Resource[], number[]]>("get_resources", { id });
+export const saveResources = (id: string, items: Resource[]) =>
+  invoke<Workspace>("save_resources", { id, items });
+export const chooseResource = (kind: string) =>
+  invoke<string | null>("choose_resource", { kind });

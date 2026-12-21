@@ -249,19 +249,11 @@ impl Session {
             params![key, body, private],
         )
         .map_err(|_| STORAGE)?;
-        let item = touch(&tx, id)?;
+        let item = workspace::touch(&tx, id)?;
         tx.commit().map_err(|_| STORAGE)?;
 
         Ok(item)
     }
-}
-fn touch(db: &Connection, id: Uuid) -> Result<Workspace> {
-    db.execute(
-        "UPDATE workspaces SET modified=max(modified+1,?) WHERE id=?",
-        params![workspace::now()?, id.to_string()],
-    )
-    .map_err(|_| STORAGE)?;
-    workspace::existing(db, id)
 }
 fn remove(db: &Connection, id: Uuid, key: Uuid) -> Result<()> {
     if db
@@ -279,7 +271,7 @@ fn remove(db: &Connection, id: Uuid, key: Uuid) -> Result<()> {
 pub fn clear(db: &mut Connection, id: Uuid, key: Uuid) -> Result<Workspace> {
     let tx = db.transaction().map_err(|_| STORAGE)?;
     remove(&tx, id, key)?;
-    let item = touch(&tx, id)?;
+    let item = workspace::touch(&tx, id)?;
     tx.commit().map_err(|_| STORAGE)?;
     Ok(item)
 }

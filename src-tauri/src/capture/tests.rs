@@ -115,6 +115,19 @@ fn upgrade_select_reopen_replace_copy_and_cascade() {
     assert_eq!(layout.displays[1].scale, Some(2.));
     assert_eq!(w[0].bounds.unwrap().x, -1600.);
     assert_eq!(w[0].display, Some(layout.displays[1].id));
+    let resources = vec![crate::resources::Resource {
+        kind: crate::resources::Kind::Website,
+        target: "https://example.org/docs".into(),
+        name: "Docs".into(),
+        delay: 1,
+        skip: false,
+        enabled: true,
+        directory: String::new(),
+        code: false,
+        new_window: false,
+    }];
+    let item = crate::resources::save(&mut db, id, &resources).unwrap();
+    assert_eq!(item.layout.as_ref().unwrap().id, summary.id);
     let copy = workspace::apply(&mut db, Change::Duplicate { id })
         .unwrap()
         .unwrap();
@@ -157,6 +170,8 @@ fn upgrade_select_reopen_replace_copy_and_cascade() {
         .layout
         .is_none());
     assert_eq!(load(&db, copied).unwrap().apps[0].windows.len(), 3);
+    assert_eq!(crate::resources::read(&db, id).unwrap(), resources);
+    assert_eq!(crate::resources::read(&db, copy.id).unwrap(), resources);
     workspace::apply(&mut db, Change::Delete { id: copy.id }).unwrap();
     assert!(load(&db, copied).is_err());
 }

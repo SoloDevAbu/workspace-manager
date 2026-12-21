@@ -47,6 +47,7 @@ export const WorkspaceCard = memo(function WorkspaceCard({
           {w.name}
         </button>
         <small>
+          {w.resources ? count(w.resources, "resource") + " · " : null}
           {w.layout
             ? count(w.layout.apps, "app") +
               " · " +
@@ -62,7 +63,7 @@ export const WorkspaceCard = memo(function WorkspaceCard({
         {date.format(sort === "Created" ? w.created : w.modified)}
       </small>
       <div className="actions">
-        {w.layout && <Restore item={w} />}
+        {(w.layout || !!w.resources) && <Restore item={w} />}
         <button
           disabled={busy}
           className="star"

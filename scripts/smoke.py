@@ -3,6 +3,7 @@ from pathlib import Path
 from subprocess import PIPE, run
 from tempfile import TemporaryDirectory
 import sqlite3
+import json
 from time import monotonic, sleep
 import os
 import sys
@@ -52,18 +53,20 @@ def wait_marker(name):
     raise SystemExit("::error::Fixture marker missing " + name)
 
 
-def restore_probe(fixture, launch):
+def restore_probe(fixture, launch, resources=False):
     result = run([*command, "--smoke"], capture_output=True, text=True,
                  env={**env, "WM_RESTORE_FIXTURE": fixture["WM_RESTORE_FIXTURE"]}, timeout=35)
     samples = [line.split()[1:] for line in result.stdout.splitlines()
                if line.startswith("RESTORE_RESULT ")]
     expected = [["1", "1" if launch else "0", "0"], ["1", "0", "0"]]
+    if resources:
+        expected[0][1] = "1" if sys.platform == "win32" else "0"
     if ("WORKSPACE_SMOKE_OK" not in result.stdout or result.returncode
             or [row[:3] for row in samples[-2:]] != expected):
         print("::error::Restore verification failed, counters", samples)
         raise SystemExit(1)
     (root / "check").touch()
-    if wait_marker("verified") != "yes" or wait_marker("starts") != ("11" if launch else "1"):
+    if wait_marker("verified") != "yes" or wait_marker("starts") != ("111" if resources else "11" if launch else "1"):
         raise SystemExit("::error::Independent fixture geometry or instance count failed")
     print(f"::notice::Geometry verified independently, launch={launch}, "
           f"placement {samples[-2][-2]} us, restore {samples[-2][-1]} ms, repeat {samples[-1][-1]} ms")
@@ -104,6 +107,20 @@ if fixture:
             (root / marker).unlink()
         try:
             restore_probe(fixture, True)
+            # Wait for the independently verified fixture to exit, then exercise
+            # resource consent, app launch and capture matching together.
+            sleep(0.8)
+            for marker in ("check", "verified", "moved"):
+                (root / marker).unlink()
+            resource = dict(kind="Application", target=fixture["WM_RESTORE_FIXTURE"],
+                            directory="", name="Fixture", enabled=True, delay=0,
+                            skip=False, code=False, new_window=False)
+            with sqlite3.connect(root / "smoke.sqlite") as db:
+                db.execute("INSERT INTO resource_lists(owner,body) VALUES(?,?)",
+                           (identity, json.dumps([resource, resource])))
+            db.close()
+            restore_probe(fixture, True, resources=True)
+            print("::notice::Resource consent, single launch and captured placement verified")
         finally:
             (root / "quit").touch()
             sleep(0.5)

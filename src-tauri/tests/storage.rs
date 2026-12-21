@@ -10,7 +10,7 @@ fn reopening_preserves_data_and_refuses_downgrades() {
     assert_eq!(
         db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
             .unwrap(),
-        3
+        4
     );
     db.execute_batch("INSERT INTO preferences VALUES ('theme','dark')")
         .unwrap();

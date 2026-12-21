@@ -30,6 +30,7 @@ export type Draft = {
   favorite: boolean;
 };
 export type Workspace = Draft & {
+  resources?: number;
   layout?: {
     id: string;
     apps: number;

@@ -87,3 +87,23 @@ The monitor planner prioritizes unique shared hints, then nonconflicting geometr
 Occupied sources sharing a destination get nonoverlapping zones in spatial order. Normal windows map relative offsets and sizes independently between work areas, with nominal shrink floors of 300 by 200 capped by original size and available space. No extra backing-scale multiplication occurs. Unchanged usable geometry preserves accessible spanning windows. Maximized windows use the full work area. Minimized and fullscreen policies are unchanged. Applications can impose larger minima or reject placement. Repeated plans start from the immutable snapshot.
 
 Details query screens on demand. Restore uses the initial native inventory and rechecks screens before the first planned change, reusing a successful check for up to 100 ms during a burst. AppKit stays on the main thread. A mismatch or failed check blocks remaining planned moves and asks for retry. A hot unplug inside that interval or during a native call can still race placement. Completed moves are retained. No listener, idle scan, workspace rewrite or new permission is involved.
+
+## Resource launch sequence
+
+Migration 004 adds one ordered JSON array per configured workspace, with a stored count for the dashboard, a workspace foreign key with cascading deletion, and limits of 500 entries and 4 MiB. A single transaction saves the array and advances the modification time. An empty list removes the row. Duplication copies both the list and the independent layout. Captures and placement never modify the list. Preview mode has no launch or picker access.
+
+Opening the editor checks local targets on a worker. No startup path checks, URL probes or watchers run. Rust rejects unknown fields, malformed paths, credentials in URL authorities, non-HTTP(S) schemes, unrecognized document types and unsupported option combinations. The review shows actual targets even when labels are customized. Consent is single-use for two minutes and bound to the ordered configuration, workspace and optional snapshot. An extra captured launch approval resumes with the resource results, avoiding a second dispatch. A new restore requires new resource approval. No new WebView capability is needed.
+
+Dispatch preserves list order and collapses identical enabled requests. Each delay is 0–30 seconds before dispatch and counts against the existing 45-second run deadline. Cancellation stops pending requests. An OS call already underway can finish. Skip reports unavailable entries without counting them as failures. Other errors are isolated. The worker then prepares the live desktop for Phase 5 placement. A manually requested app identity or VS Code target reserves that identity against a duplicate captured launch and can wait up to five seconds for windows. The reciprocal matcher still skips ambiguous matches. An open request cannot prove that an external app loaded a particular document, URL or terminal session.
+
+| Resource | Windows x64 | macOS ARM64 |
+| --- | --- | --- |
+| Application | Canonical Program Files GUI PE image, pinned during process creation | Unique bundle under /Applications or /System/Applications |
+| File | System Notepad or system-wide VS Code | TextEdit or VS Code |
+| Folder and website | Explore a directory or open HTTP(S) through Windows associations | NSWorkspace and the registered handler |
+| Project | Program Files/Microsoft VS Code/Code.exe | /Applications/Visual Studio Code.app |
+| Terminal | Registered Microsoft Windows Terminal package, fixed -d directory argument | Open a directory with system Terminal |
+
+VS Code accepts an optional project directory as a positional target and a structured new-window request. A running Mac app may ignore startup-only arguments. The terminal working folder is the only terminal option. No command text, generic argument vector, shell interpreter or elevation request is accepted. The application process does not inherit an arbitrary project directory as its executable search directory. Local targets must resolve to their canonical location. Windows requires a fixed drive. Use Browse to relocate moved resources. Applications, user profiles, configured URL handlers and trusted project content remain outside Workspace Manager's control. No tab or document deduplication is attempted across separate restores.
+
+Native selection uses rfd 0.17 (MIT, target-specific with default features disabled). URL parsing uses the previously locked url crate (MIT or Apache-2.0).

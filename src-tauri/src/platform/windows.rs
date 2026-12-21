@@ -380,6 +380,9 @@ impl Desktop {
 }
 
 impl Operations for Desktop {
+    fn refresh_inventory(&self) {
+        self.refresh.set(true)
+    }
     fn fixture_owner(&self, pid: u32, path: &str) -> bool {
         executable(pid).as_deref() == Some(path)
     }
@@ -422,42 +425,7 @@ impl Operations for Desktop {
         Ok(windows)
     }
     fn launch(&self, key: &str, fixture: Option<&str>, stop: &dyn Fn() -> bool) -> Result<()> {
-        let path = Path::new(key);
-        if let Some(test) = fixture {
-            if key != test {
-                return Err(BLOCKED);
-            }
-        } else if !["ProgramFiles", "ProgramFiles(x86)"]
-            .into_iter()
-            .filter_map(std::env::var_os)
-            .any(|root| path.starts_with(root))
-        {
-            return Err(BLOCKED);
-        }
-        let canonical = path.canonicalize().map_err(|_| BLOCKED)?;
-        if canonical.to_str() != Some(&format!(r"\\?\{key}")) || !canonical.is_file() {
-            return Err(BLOCKED);
-        }
-        // Only GUI PE images. Never use file associations or a command interpreter.
-        use std::io::{Read, Seek, SeekFrom};
-        use std::os::windows::fs::OpenOptionsExt;
-        // Keep the verified image open without write/delete sharing through CreateProcess.
-        let mut file = std::fs::OpenOptions::new()
-            .read(true)
-            .share_mode(1)
-            .open(path)
-            .map_err(|_| BLOCKED)?;
-        let mut dos = [0; 64];
-        file.read_exact(&mut dos).map_err(|_| BLOCKED)?;
-        let mut pe = [0; 94];
-        file.seek(SeekFrom::Start(
-            u32::from_le_bytes(dos[60..].try_into().unwrap()) as u64,
-        ))
-        .map_err(|_| BLOCKED)?;
-        file.read_exact(&mut pe).map_err(|_| BLOCKED)?;
-        if &dos[..2] != b"MZ" || &pe[..4] != b"PE\0\0" || pe[92..] != [2, 0] || pe[23] & 32 != 0 {
-            return Err(BLOCKED);
-        }
+        let _image = gui_image(key, fixture)?;
         if !processes()?.matching(key)?.is_empty() {
             return Err(CHANGED);
         }
@@ -566,4 +534,180 @@ impl Operations for Desktop {
         }
         wait(bounds, state)
     }
+}
+
+fn gui_image(key: &str, fixture: Option<&str>) -> Result<std::fs::File> {
+    let path = Path::new(key);
+    if let Some(test) = fixture {
+        if key != test {
+            return Err(BLOCKED);
+        }
+    } else if !["ProgramFiles", "ProgramFiles(x86)"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .any(|root| path.starts_with(root))
+    {
+        return Err(BLOCKED);
+    }
+    let canonical = path.canonicalize().map_err(|_| BLOCKED)?;
+    if canonical.to_str() != Some(&format!(r"\\?\{key}")) || !canonical.is_file() {
+        return Err(BLOCKED);
+    }
+    // Only GUI PE images. Never use file associations or a command interpreter.
+    use std::io::{Read, Seek, SeekFrom};
+    use std::os::windows::fs::OpenOptionsExt;
+    // Keep the verified image open without write/delete sharing through CreateProcess.
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(path)
+        .map_err(|_| BLOCKED)?;
+    let mut dos = [0; 64];
+    file.read_exact(&mut dos).map_err(|_| BLOCKED)?;
+    let mut pe = [0; 94];
+    file.seek(SeekFrom::Start(
+        u32::from_le_bytes(dos[60..].try_into().unwrap()) as u64,
+    ))
+    .map_err(|_| BLOCKED)?;
+    file.read_exact(&mut pe).map_err(|_| BLOCKED)?;
+    if &dos[..2] != b"MZ" || &pe[..4] != b"PE\0\0" || pe[92..] != [2, 0] || pe[23] & 32 != 0 {
+        return Err(BLOCKED);
+    }
+    Ok(file)
+}
+pub fn fixed_drive(path: &str) -> bool {
+    use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
+    let root: Vec<_> = path.encode_utf16().take(3).chain([0]).collect();
+    root.len() == 4 && unsafe { GetDriveTypeW(root.as_ptr()) == 3 }
+}
+
+// Resolve the registered Microsoft package, never PATH or a user-writable alias.
+fn terminal() -> Result<std::path::PathBuf> {
+    use windows_sys::Win32::Storage::Packaging::Appx::{
+        GetPackagePathByFullName, GetPackagesByPackageFamily,
+    };
+    let family = windows_sys::core::w!("Microsoft.WindowsTerminal_8wekyb3d8bbwe");
+    let mut buffer = vec![0u16; 4096];
+    let mut names = [null_mut(); 8];
+    let mut count = 8;
+    let mut size = 4096;
+    let mut paths = vec![];
+    unsafe {
+        if GetPackagesByPackageFamily(
+            family,
+            &mut count,
+            names.as_mut_ptr(),
+            &mut size,
+            buffer.as_mut_ptr(),
+        ) != 0
+        {
+            return Err(BLOCKED);
+        }
+        for name in &names[..count as usize] {
+            let mut path = vec![0u16; 1024];
+            let mut len = 1024;
+            if GetPackagePathByFullName(*name, &mut len, path.as_mut_ptr()) == 0 {
+                let exe = Path::new(&text(&path)).join("WindowsTerminal.exe");
+                if exe.is_file() {
+                    paths.push(exe)
+                }
+            }
+        }
+    }
+    if paths.len() != 1 {
+        return Err("Install Microsoft Windows Terminal");
+    }
+    Ok(paths.remove(0))
+}
+pub fn open_resource(
+    r: &crate::resources::Resource,
+    fixture: Option<&str>,
+    stop: &dyn Fn() -> bool,
+) -> Result<&'static str> {
+    use crate::resources::Kind::*;
+    use std::process::Command;
+    let t = &r.target;
+    if stop() {
+        return Err(CANCELLED);
+    }
+    if matches!(r.kind, Website | Folder) {
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        let value = if r.kind == Website {
+            url::Url::parse(t).map_err(|_| BLOCKED)?.to_string()
+        } else {
+            t.clone()
+        };
+        let wide: Vec<_> = value.encode_utf16().chain([0]).collect();
+        let verb = if r.kind == Folder {
+            windows_sys::core::w!("explore")
+        } else {
+            windows_sys::core::w!("open")
+        };
+        if unsafe { ShellExecuteW(null_mut(), verb, wide.as_ptr(), null(), null(), 1) } as isize
+            <= 32
+        {
+            return Err(BLOCKED);
+        }
+        return Ok("Open requested");
+    }
+    let mut cmd;
+    let _lock;
+    if r.kind == Terminal {
+        cmd = Command::new(terminal()?);
+        cmd.args(["-d", t]);
+    } else if r.kind == File && !r.code {
+        let mut dir = [0u16; 260];
+        let len = unsafe {
+            windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW(
+                dir.as_mut_ptr(),
+                260,
+            )
+        };
+        if len == 0 || len >= 260 {
+            return Err(BLOCKED);
+        }
+        cmd = Command::new(Path::new(&text(&dir)).join("notepad.exe"));
+        cmd.arg(t);
+    } else {
+        let code = Path::new(&std::env::var_os("ProgramFiles").ok_or(BLOCKED)?)
+            .join(r"Microsoft VS Code\Code.exe");
+        let key = if r.kind == Application {
+            t.as_str()
+        } else {
+            code.to_str().ok_or(BLOCKED)?
+        };
+        _lock = gui_image(key, fixture)?;
+        cmd = Command::new(key);
+        if r.kind == Application && r.directory.is_empty() && !r.new_window {
+            if !processes()?.matching(key)?.is_empty() {
+                return Ok("Already running");
+            }
+        } else {
+            if !is_code(key) {
+                return Err(BLOCKED);
+            }
+            if r.new_window {
+                cmd.arg("--new-window");
+            }
+            if r.kind != Application {
+                cmd.arg(t);
+            } else if !r.directory.is_empty() {
+                cmd.arg(&r.directory);
+            }
+        }
+    }
+    if stop() {
+        return Err(CANCELLED);
+    }
+    use std::process::Stdio;
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| BLOCKED)?;
+    Ok(if r.kind == Application {
+        "Launched"
+    } else {
+        "Open requested"
+    })
 }

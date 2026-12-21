@@ -52,3 +52,13 @@ Choose **Restore** on the card for automatic mapping. In workspace details compa
 Normal windows adapt to usable space. When several occupied screens share one destination, each gets a region. Maximized windows use the whole work area. Reconnect the original displays and restore again to recover the saved coordinates without capturing again. Application limits and ambiguous window identities can prevent exact recovery.
 
 ![Display mapping with synthetic screen geometry](docs/screenshots/monitors.png)
+
+## Configure a development workspace
+
+Create a workspace or open an existing one in the desktop app. Choose **Resources** and then **Add Resource**. Expand a row to rename it, enter a URL, browse for a local target, set a delay or skip unavailable items. Use the checkboxes to enable items and the arrow buttons to reorder them. Choose **Save resources**, then **Restore** and review the actual targets before opening them. Updating or deleting a captured layout preserves this list.
+
+For example, add a Visual Studio Code project directory, a terminal at the same directory, a documentation URL and a local README.md. Add a separate application entry if needed. Capture your editor and browser windows to include placement. Terminal opens the system terminal at the chosen folder. Your normal terminal profile and project settings apply. Only use trusted folders.
+
+Documents support TXT, MD, LOG, CSV and JSON through a text editor or VS Code. Projects require the system-wide VS Code installation. Terminal requires Microsoft Windows Terminal or macOS Terminal. See [platform limits](docs/architecture.md#resource-launch-sequence). Local SQLite stores paths, labels and URLs unencrypted. Avoid including secrets in URLs.
+
+![Launch sequence using synthetic targets](docs/screenshots/resources.png)

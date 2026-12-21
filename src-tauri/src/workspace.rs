@@ -54,6 +54,7 @@ pub struct Workspace {
     pub created: i64,
     pub modified: i64,
     pub layout: Option<crate::capture::Summary>,
+    pub resources: usize,
 }
 
 #[derive(Deserialize)]
@@ -117,6 +118,7 @@ fn read(row: &Row) -> rusqlite::Result<Workspace> {
         .map_err(|_| rusqlite::Error::InvalidQuery)?,
         created: row.get(6)?,
         modified: row.get(7)?,
+        resources: row.get(12)?,
         layout: match row.get::<_, Option<String>>(8)? {
             Some(key) => Some(crate::capture::Summary {
                 id: key.parse().map_err(|_| rusqlite::Error::InvalidQuery)?,
@@ -129,7 +131,7 @@ fn read(row: &Row) -> rusqlite::Result<Workspace> {
     })
 }
 const SELECT: &str =
-    "SELECT id,name,description,icon,color,favorite,created,modified,snapshot,captured,apps,windows FROM workspaces LEFT JOIN snapshots ON workspace=id";
+    "SELECT id,name,description,icon,color,favorite,created,modified,snapshot,captured,apps,windows, coalesce(total,0) FROM workspaces LEFT JOIN resource_lists ON owner=id LEFT JOIN snapshots ON workspace=id";
 
 pub fn load(db: &Connection) -> Result<Dashboard> {
     let mut prefs = Preferences {
@@ -212,6 +214,7 @@ pub(crate) fn apply_in(tx: &Connection, change: Change) -> Result<Option<Workspa
         created: now,
         modified: now,
         layout: None,
+        resources: 0,
     };
     let mut item = match change {
         Delete { id } => {
@@ -268,7 +271,17 @@ pub(crate) fn apply_in(tx: &Connection, change: Change) -> Result<Option<Workspa
  params![item.id.to_string(),d.name,d.name.to_lowercase(),d.description,d.icon,d.color,d.favorite,item.created,item.modified]).map_err(|_|STORAGE)?;
     if let Some(id) = duplicate {
         crate::capture::duplicate(tx, id, item.id)?;
+        tx.execute("INSERT INTO resource_lists(owner,body) SELECT ?,body FROM resource_lists WHERE owner=?",params![item.id.to_string(),id.to_string()]).map_err(|_|STORAGE)?;
         item = existing(item.id)?;
     }
     Ok(Some(item))
+}
+
+pub(crate) fn touch(db: &Connection, id: Uuid) -> Result<Workspace> {
+    db.execute(
+        "UPDATE workspaces SET modified=max(modified+1,?) WHERE id=?",
+        params![now()?, id.to_string()],
+    )
+    .map_err(|_| STORAGE)?;
+    existing(db, id)
 }

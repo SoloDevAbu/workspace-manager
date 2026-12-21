@@ -114,3 +114,17 @@ Linux debug, single test thread. The adaptive_scale test times a fresh eight-to-
 | 500 | 221.6 | 631.0 |
 
 In the same process the unchanged five-sample reciprocal matcher measured 0.481 ms distinct and 37.19 ms shifted at 500 windows. Phase 4.1 recorded 0.515 and 43.27 ms. Differences between runs do not establish a speedup. Source and target planning happens once per restore, outside candidate comparisons. The UI grew from 82,672 to 83,442 gzip bytes, leaving 1,558 under the unchanged 85,000 guard. One Linux debug WebView smoke took 1.671 s through navigation and exit, with idle host RSS 101.3 MiB, child RSS 154.25 MiB and host CPU 0.0%. This is a single shell sample and excludes physical display changes.
+
+## Phase 6 ordered resources
+
+Linux debug with desktop features, 21 iterations per size on one test thread. The load stage reads a single in-memory SQLite list, deserializes it and validates synthetic HTTPS targets. Planning filters disabled and duplicate requests. Measurements exclude picker, filesystem checks, IPC, startup delays and external applications.
+
+| Entries | Load median / max (ms) | Plan median / max (ms) |
+| ---: | ---: | ---: |
+| 10 | 0.114 / 0.265 | 0.009 / 0.027 |
+| 100 | 1.010 / 1.303 | 0.084 / 0.189 |
+| 500 | 6.149 / 9.033 | 0.645 / 3.784 |
+
+The focused no-default-features run measured 4.72 ms load and 0.534 ms planning at 500. The desktop run's 500-window adaptive plan measured 0.255 ms versus 0.222 ms in Phase 5. One Linux embedded WebView run took 1.417 s through navigation and exit with 101.5 MiB host RSS, 154.22 MiB child RSS and 0.0% sampled idle host CPU. Phase 5 measured 1.671 s, 101.3 MiB, 154.25 MiB and 0.0%. Single samples cannot establish a trend.
+
+The production build reuses already imported icons, dialog controls and restore feedback. Compressed JS and CSS rose from 83,442 to 84,914 bytes. Only 86 bytes remain under the unchanged limit. Measure bundle composition before adding UI dependencies. No new startup IPC or polling was added.

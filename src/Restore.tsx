@@ -23,16 +23,23 @@ export function Restore({
   const [error, warn] = useState("");
   const operation = useRef<ReturnType<typeof crypto.randomUUID>>(undefined);
   const key = item.layout?.id;
-  if (!key || !nativeDesktop()) return null;
+  if ((!key && !item.resources) || !nativeDesktop()) return null;
   async function run(allow?: string) {
-    if (!key) return;
     show(true);
     stop(false);
     warn("");
     set(undefined);
     try {
       operation.current = crypto.randomUUID();
-      set(await restoreLayout(key, allow, operation.current, mapping));
+      set(
+        await restoreLayout(
+          key ?? null,
+          allow,
+          operation.current,
+          mapping,
+          item.resources ? item.id : undefined,
+        ),
+      );
     } catch (e) {
       warn(typeof e === "string" ? e : "Restore failed");
     }
@@ -73,25 +80,31 @@ export function Restore({
           <p role="status">
             {error ||
               (result
-                ? result.failed
-                  ? "Restore incomplete"
-                  : "Restore complete"
+                ? result.review
+                  ? "Review launch sequence"
+                  : result.failed
+                    ? "Restore incomplete"
+                    : "Restore complete"
                 : stopping
                   ? "Cancelling…"
-                  : "Restoring windows…")}
+                  : item.resources
+                    ? "Restoring workspace…"
+                    : "Restoring windows…")}
           </p>
           {result && (
             <>
-              <strong>
-                {count(result.restored, "window")} verified ·{" "}
-                {count(result.launched, "app")} launched
-              </strong>
+              {!result.review && (
+                <strong>
+                  {count(result.restored, "window")} verified ·{" "}
+                  {count(result.launched, "app")} launched
+                </strong>
+              )}
               <section className="guidance">
                 {result.rows.map((row, i) => (
                   <p key={i}>{row}</p>
                 ))}
               </section>
-              {result.confirm && (
+              {result.confirm && !result.review && (
                 <p>
                   Open the listed missing apps without arguments? Documents and
                   tabs may not reopen.
@@ -103,13 +116,17 @@ export function Restore({
             <button type="button" disabled={!done && stopping} onClick={close}>
               {done ? "Done" : "Cancel"}
             </button>
-            {(!!result?.failed || error) && (
+            {(result?.review || !!result?.failed || error) && (
               <button
                 type="button"
                 className="primary"
                 onClick={() => run(result?.confirm ?? undefined)}
               >
-                {result?.confirm ? "Allow launch and retry" : "Retry"}
+                {result?.review
+                  ? "Open resources"
+                  : result?.confirm
+                    ? "Allow launch and retry"
+                    : "Retry"}
               </button>
             )}
           </footer>
