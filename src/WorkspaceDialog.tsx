@@ -1,3 +1,4 @@
+import { Saved } from "./Capture";
 import { useEffect, useRef, useState } from "react";
 import {
   BookOpen,
@@ -38,6 +39,7 @@ export type Modal =
   { mode: "Create" } | { mode: "Edit" | "Delete" | "Details"; item: Workspace };
 export function WorkspaceDialog({
   modal,
+  finish,
   items,
   close,
   submit,
@@ -45,6 +47,7 @@ export function WorkspaceDialog({
   error,
 }: {
   modal: Modal;
+  finish: (w?: Workspace) => void;
   items: Workspace[];
   close: () => void;
   submit: (change: Change) => void;
@@ -120,6 +123,7 @@ export function WorkspaceDialog({
               {w.favorite ? "Favorite · " : ""}Created{" "}
               {new Date(w.created).toLocaleString()}
             </p>
+            {w.layout && <Saved item={w} finish={finish} />}
             <p>Modified {new Date(w.modified).toLocaleString()}</p>
           </>
         ) : remove ? (

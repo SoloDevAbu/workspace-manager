@@ -52,7 +52,10 @@ fn executable(pid: u32) -> Option<String> {
         let ok =
             QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len);
         CloseHandle(process);
-        (ok != 0).then(|| text(&buf))
+        if ok == 0 || len == 0 {
+            return None;
+        }
+        String::from_utf16(&buf[..len as usize]).ok()
     }
 }
 
@@ -177,12 +180,7 @@ fn inspect(scan: &mut Scan, hwnd: HWND, displays: &HashMap<HMONITOR, usize>, tok
                 let file = std::path::Path::new(&path);
                 let name = file.file_stem().map(|s| s.to_string_lossy().into_owned());
                 let identity = file.file_name().map(|s| s.to_string_lossy().into_owned());
-                scan.register(
-                    pid,
-                    Identity::Executable(path.to_lowercase()),
-                    name,
-                    identity,
-                );
+                scan.register(pid, Identity::Executable(path), name, identity);
             } else {
                 scan.issue(Issue::Unavailable);
                 scan.register(pid, Identity::Process(pid), None, None);

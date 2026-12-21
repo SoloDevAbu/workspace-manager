@@ -109,3 +109,54 @@
     flex-wrap: wrap;
   }
 }
+main header,
+.capture header {
+  flex-wrap: wrap;
+}
+main h1,
+.capture header strong {
+  margin-right: auto;
+}
+dialog.capture {
+  width: min(820px, 96vw);
+}
+.capture header {
+  margin: 8px 0 16px;
+}
+.capture header + p {
+  font-size: 13px;
+}
+.capture header:nth-of-type(2) {
+  position: sticky;
+  top: -24px;
+  z-index: 1;
+  padding: 12px 0;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+.groupHeading {
+  display: flex;
+  align-items: center;
+}
+.capture .groupHeading {
+  padding-left: 16px;
+}
+.capture input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  vertical-align: middle;
+  cursor: pointer;
+}
+.capture .windowRow {
+  padding-left: 16px;
+}
+summary {
+  cursor: pointer;
+}
+details small,
+dialog section p small {
+  display: block;
+}
+details p {
+  margin-top: 6px;
+}

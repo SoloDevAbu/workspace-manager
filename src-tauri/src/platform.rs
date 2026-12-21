@@ -1,5 +1,5 @@
 //! A scan owns its data. Only the public report crosses IPC.
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
 #[cfg(target_os = "macos")]
@@ -14,6 +14,9 @@ pub trait Platform {
     // AppKit metadata must be copied on the main thread before the worker runs.
     fn prepare(&self) -> Result<Scan>;
     fn detect(&self, scan: Scan) -> Result<Report>;
+    fn authorized(&self) -> bool {
+        true
+    }
     fn request_access(&self) -> Result<()> {
         Err("Permission requests unavailable")
     }
@@ -32,7 +35,7 @@ impl Platform for Native {
     }
 }
 
-#[derive(Clone, Copy, Serialize, PartialEq, Debug)]
+#[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Debug)]
 pub struct Rect {
     pub x: f64,
     pub y: f64,
@@ -61,7 +64,7 @@ impl Rect {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct Display {
     pub id: Option<String>,
     pub bounds: Rect,
@@ -69,14 +72,14 @@ pub struct Display {
     pub primary: bool,
     pub scale: Option<f64>,
 }
-#[derive(Serialize, PartialEq, Debug)]
+#[derive(Clone, Deserialize, Serialize, PartialEq, Debug)]
 pub enum State {
     Normal,
     Minimized,
     Maximized,
     Fullscreen,
 }
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct Window {
     pub pid: u32,
     pub title: Option<String>,
@@ -87,13 +90,13 @@ pub struct Window {
     pub dpi: Option<u32>,
 }
 
-#[derive(Serialize, PartialEq, Debug)]
+#[derive(Clone, Deserialize, Serialize, PartialEq, Debug)]
 pub enum Access {
     Standard,
     Accessibility,
     Limited,
 }
-#[derive(Serialize, PartialEq, Eq, Hash, Clone, Copy)]
+#[derive(Deserialize, Serialize, PartialEq, Eq, Hash, Clone, Copy)]
 pub enum Issue {
     Unavailable,
     Timeout,
@@ -101,14 +104,16 @@ pub enum Issue {
     Changed,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct Application {
+    #[serde(skip)]
+    pub(crate) locator: Option<String>,
     pub name: Option<String>,
     pub identity: Option<String>,
     pub pids: Vec<u32>,
     pub windows: Vec<Window>,
 }
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct Report {
     pub apps: Vec<Application>,
     pub displays: Vec<Display>,
@@ -159,9 +164,14 @@ impl Scan {
         if pid == 0 || pid == std::process::id() || self.contains(pid) {
             return;
         }
+        let locator = match &key {
+            Identity::Executable(path) => Some(path.clone()),
+            _ => None,
+        };
         let index = *self.groups.entry(key).or_insert_with(|| {
             let index = self.report.apps.len();
             self.report.apps.push(Application {
+                locator,
                 name,
                 identity,
                 pids: vec![],

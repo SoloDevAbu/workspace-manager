@@ -36,6 +36,9 @@ fn trusted() -> bool {
 }
 
 impl Platform for Native {
+    fn authorized(&self) -> bool {
+        trusted()
+    }
     fn name(&self) -> &'static str {
         "macOS"
     }

@@ -4,10 +4,12 @@ use std::path::Path;
 const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/001.sql"),
     include_str!("../migrations/002.sql"),
+    include_str!("../migrations/003.sql"),
 ];
 
 pub fn initialize(path: &Path) -> Result<Connection> {
     let mut db = Connection::open(path)?;
+    db.pragma_update(None, "foreign_keys", true)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let current: usize = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
     let pending = MIGRATIONS

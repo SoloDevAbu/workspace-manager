@@ -1,3 +1,4 @@
+import { count } from "./RunningApps";
 import { memo, type RefObject } from "react";
 import { Ellipsis, Star } from "lucide-react";
 import type { Workspace, Change, Preferences } from "./model";
@@ -44,6 +45,15 @@ export const WorkspaceCard = memo(function WorkspaceCard({
         >
           {w.name}
         </button>
+        <small>
+          {w.layout
+            ? count(w.layout.apps, "app") +
+              " · " +
+              count(w.layout.windows, "window") +
+              " · Captured " +
+              new Date(w.layout.captured).toLocaleString()
+            : "No saved layout"}
+        </small>
         {w.description && <p>{w.description}</p>}
       </div>
       <small>

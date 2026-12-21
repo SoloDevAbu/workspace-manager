@@ -106,8 +106,32 @@ export async function smoke(state: Dashboard & { status: string }) {
     state.prefs.sort !== "Name"
   )
     return;
-  if (first && ["Ready · Windows", "Ready · macOS"].includes(state.status))
-    await detectRunning();
+  if (first && ["Ready · Windows", "Ready · macOS"].includes(state.status)) {
+    if (first.layout) {
+      const layout = await loadLayout(first.layout.id);
+      if (
+        layout.apps.length !== 1 ||
+        layout.apps[0]?.windows.length !== 1 ||
+        !layout.apps[0].windows[0]?.bounds
+      )
+        return;
+      const copy = await changeWorkspace({ kind: "duplicate", id: first.id });
+      if (
+        !copy?.layout ||
+        copy.layout.id === first.layout.id ||
+        copy.layout.windows !== 1
+      )
+        return;
+      await clearLayout(copy.id, copy.layout.id);
+      await changeWorkspace({ kind: "delete", id: copy.id });
+      if (!(await loadLayout(first.layout.id)).apps.length) return;
+    } else {
+      const [token, report] = await beginCapture();
+      if (report.apps.length !== 1 || report.apps[0]?.windows.length !== 2)
+        return;
+      await saveCapture(token, [{ app: 0, windows: [0] }], first);
+    }
+  }
   document.querySelector<HTMLButtonElement>("#settings")?.click();
   requestAnimationFrame(() => {
     if (
@@ -136,3 +160,44 @@ export async function detectRunning(owner?: AbortSignal): Promise<Report> {
 export function requestAccessibility() {
   return invoke<void>("request_accessibility");
 }
+
+export type Layout = Pick<Report, "issues" | "access"> & {
+  os: string;
+  units: string;
+  displays: (Omit<Report["displays"][number], "id"> & { id: string })[];
+  apps: {
+    name: string | null;
+    identity: string | null;
+    kind: string;
+    id: string;
+    windows: (Omit<
+      import("./detection").DetectedWindow,
+      "title" | "pid" | "display"
+    > & { id: string; display: string | null; instance: string })[];
+  }[];
+};
+export const beginCapture = () => invoke<[string, Report]>("begin_capture");
+export const cancelCapture = (token: string) =>
+  invoke<void>("cancel_capture", { token });
+export const saveCapture = (
+  token: string,
+  selection: { app: number; windows: number[] }[],
+  destination: Workspace | string,
+) =>
+  invoke<Workspace>("save_capture", {
+    token,
+    selection,
+    target:
+      typeof destination === "string"
+        ? { new: destination }
+        : {
+            existing: {
+              id: destination.id,
+              replace: destination.layout?.id ?? null,
+            },
+          },
+  });
+export const loadLayout = (key: string) =>
+  invoke<Layout>("load_layout", { key });
+export const clearLayout = (id: string, key: string) =>
+  invoke<Workspace>("clear_layout", { id, key });
