@@ -226,3 +226,32 @@ fn adaptive_scale() {
         );
     }
 }
+
+#[test]
+fn transient_work_edge_keeps_equivalent_frames_but_respects_exclusions() {
+    let (l, mut now) = fixture(1, 1);
+    let w = &l.apps[0].windows[0];
+    now[0].work = Some(Rect {
+        height: 896.,
+        ..now[0].bounds
+    });
+    let target = |d: &[Display]| {
+        Plan::new(&l, Uuid::nil(), d, None)
+            .unwrap()
+            .target(w)
+            .unwrap()
+            .unwrap()
+    };
+    assert_eq!(Some(target(&now)), w.bounds);
+    now[0].work = Some(Rect {
+        height: 896.,
+        y: 4.,
+        ..now[0].bounds
+    });
+    assert_eq!(target(&now).y, 4.);
+    now[0].work = Some(Rect {
+        height: 800.,
+        ..now[0].bounds
+    });
+    assert_eq!(target(&now).height, 400.);
+}

@@ -14,6 +14,7 @@ let windows = [60, 440].map { x in
              styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
 }
 let first = windows[0]
+first.isRestorable = false
 first.title = "Detection fixture"
 first.orderFrontRegardless()
 // Compare every relaunch to the actual pre-move frame of the captured
@@ -44,9 +45,10 @@ Timer.scheduledTimer(withTimeInterval: 0.06, repeats: true) { _ in
     if !moved && exists("move") { moveFixture() }
     if moved && exists("check") {
         let actual = first.frame
-        mark("verified", actual == original ? "yes" :
-            (actual.size == original.size ? "position" :
-            (actual.origin == original.origin ? "size" : "both")))
+        // Only report absolute deviations of this hard-coded fixture.
+        let errors = [actual.minX - original.minX, actual.minY - original.minY,
+                      actual.width - original.width, actual.height - original.height]
+        mark("verified", actual == original ? "yes" : "fixture differences " + errors.map { String(Double(abs($0))) }.joined(separator: ","))
         app.terminate(nil)
     }
 }
