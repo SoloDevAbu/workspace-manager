@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod access;
 mod detection;
 use tauri::Manager;
 use workspace_manager::{
@@ -60,12 +61,14 @@ async fn health(window: tauri::WebviewWindow) -> Result<(&'static str, bool, Das
     if let Some(t) = BOOT.get() {
         println!("AUDIT_HEALTH {}", t.elapsed().as_micros())
     }
-    with_db(window, |db| {
+    let app = window.app_handle().clone();
+    with_db(window, move |db| {
         let start = Instant::now();
         let dashboard = workspace::load(db)?;
         if smoke_mode() {
             println!("AUDIT_LOAD {}", start.elapsed().as_micros())
         }
+        access::seed(&app, &dashboard.items, &dashboard.prefs.theme);
         Ok((Native.name(), smoke_mode(), dashboard))
     })
     .await
@@ -75,18 +78,39 @@ async fn change_workspace(
     window: tauri::WebviewWindow,
     change: Change,
 ) -> Result<Option<Workspace>> {
-    with_db(window, move |db| workspace::apply(db, change)).await
+    let app = window.app_handle().clone();
+    let deleted = if let Change::Delete { id } = &change {
+        Some(*id)
+    } else {
+        None
+    };
+    with_db(window, move |db| {
+        let item = workspace::apply(db, change)?;
+        access::changed(&app, db, item.as_ref(), deleted);
+        Ok(item)
+    })
+    .await
 }
 #[tauri::command]
 async fn save_preferences(window: tauri::WebviewWindow, prefs: Preferences) -> Result<()> {
-    with_db(window, move |db| prefs.save(db)).await
+    let app = window.app_handle().clone();
+    with_db(window, move |db| {
+        prefs.save(db)?;
+        access::theme(&app, prefs.theme);
+        Ok(())
+    })
+    .await
 }
 #[tauri::command]
 fn smoke_complete(window: tauri::WebviewWindow, render: u64) {
     if smoke_mode() && window.label() == "main" {
         println!("AUDIT_RENDER {render}");
         println!("WORKSPACE_SMOKE_OK");
-        window.app_handle().exit(0);
+        if access::probe() {
+            access::exercise(window.app_handle().clone())
+        } else {
+            window.app_handle().exit(0);
+        }
     }
 }
 
@@ -94,7 +118,11 @@ fn main() {
     if smoke_mode() {
         let _ = BOOT.set(Instant::now());
     }
-    tauri::Builder::default()
+    let mut context = tauri::generate_context!();
+    if smoke_mode() {
+        context.config_mut().identifier.push_str(".probe")
+    }
+    access::builder()
         .manage(Store::default())
         .setup(|_| {
             if let Some(t) = BOOT.get() {
@@ -104,6 +132,11 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             health,
+            access::access_connect,
+            access::access_save,
+            access::recording,
+            access::quick_list,
+            access::quick_action,
             get_resources,
             save_resources,
             choose_resource,
@@ -120,8 +153,9 @@ fn main() {
             save_preferences,
             smoke_complete
         ])
-        .run(tauri::generate_context!())
-        .expect("Unable to start Workspace Manager");
+        .build(context)
+        .expect("Unable to start Workspace Manager")
+        .run(access::lifecycle);
 }
 
 use workspace_manager::resources::{self, Kind, Resource};
@@ -148,7 +182,13 @@ async fn save_resources(
     id: uuid::Uuid,
     items: Vec<Resource>,
 ) -> Result<Workspace> {
-    with_db(window, move |db| resources::save(db, id, &items)).await
+    let app = window.app_handle().clone();
+    with_db(window, move |db| {
+        let item = resources::save(db, id, &items)?;
+        access::changed(&app, db, Some(&item), None);
+        Ok(item)
+    })
+    .await
 }
 #[tauri::command]
 async fn choose_resource(window: tauri::WebviewWindow, kind: Kind) -> Result<Option<String>> {

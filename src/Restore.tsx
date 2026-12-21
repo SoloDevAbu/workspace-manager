@@ -12,12 +12,14 @@ import type { Workspace } from "./model";
 export function Restore({
   item,
   mapping,
+  automatic,
 }: {
   item: Workspace;
+  automatic?: () => void;
   mapping?: Mapping | undefined;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [active, show] = useState(false);
+  const [active, show] = useState(!!automatic);
   const [result, set] = useState<Outcome>();
   const [stopping, stop] = useState(false);
   const [error, warn] = useState("");
@@ -48,6 +50,7 @@ export function Restore({
   function close() {
     if (done) {
       dialog.current?.close();
+      automatic?.();
       show(false);
       set(undefined);
       warn("");
@@ -59,16 +62,21 @@ export function Restore({
   }
   return (
     <>
-      <button type="button" className="primary" onClick={() => run()}>
-        Restore
-      </button>
+      {!automatic && (
+        <button type="button" className="primary" onClick={() => run()}>
+          Restore
+        </button>
+      )}
       {active && (
         <dialog
           className="restore"
           aria-label="Restore workspace"
           ref={(el) => {
             dialog.current = el;
-            if (el && !el.open) el.showModal();
+            if (el && !el.open) {
+              el.showModal();
+              if (automatic && !operation.current) void run();
+            }
           }}
           onCancel={(e) => {
             e.preventDefault();

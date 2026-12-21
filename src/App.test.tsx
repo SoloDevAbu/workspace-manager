@@ -2,7 +2,15 @@ import { afterEach, expect, test, vi } from "vitest";
 import { cleanup, render, screen, fireEvent } from "@testing-library/react";
 import { App } from "./App";
 import { health } from "./native";
-vi.mock("./native", () => ({ health: vi.fn(), savePreferences: vi.fn() }));
+vi.mock("./native", () => ({
+  health: vi.fn(),
+  connect: async () => ({
+    config: { keys: {}, tray: false },
+    failed: [],
+    tray_available: true,
+  }),
+  savePreferences: vi.fn(),
+}));
 afterEach(cleanup);
 test("reports native readiness and navigates", async () => {
   vi.mocked(health).mockResolvedValueOnce({

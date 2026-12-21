@@ -41,7 +41,17 @@ def restart(command, env):
     def collect():
         for line in process.stdout:
             lines.append(line)
-            if line.startswith("RESTORE_RESULT "):
+            if "WM_ACCESS_PROBE" in env and line.strip() == "ACCESS_HIDDEN":
+                # Only the singleton should retain the isolated tray and database.
+                with psutil.Popen(command, stdout=PIPE, text=True, env=env) as second:
+                    try:
+                        output, _ = second.communicate(timeout=5)
+                        if second.returncode or "AUDIT_SQL" in output:
+                            raise SystemExit("::error::Unexpected second instance")
+                    finally:
+                        if second.is_running():
+                            second.kill()
+            if line.startswith(("RESTORE_RESULT ", "ACCESS_READY ")):
                 checkpoints.append(sample(process))
 
     with ThreadPoolExecutor(max_workers=1) as pool:
@@ -57,6 +67,15 @@ def restart(command, env):
             process.stdout.close()
     text = "".join(lines)
     startup(text, "Reopen")
+    if "WM_ACCESS_PROBE" in env:
+        samples = [int(line.split()[-1]) / 1000 for line in lines if line.startswith("ACCESS_READY ")]
+        if len(samples) != 21:
+            raise SystemExit(f"::error::Only {len(samples)} switcher opens completed")
+        print(f"::notice::Shortcut dispatch to switcher frame ms cold {samples[0]}, "
+              f"warm median {median(samples[1:]):.2f}, max {max(samples[1:])}")
+        valid = [row for row in checkpoints[1:] if row]
+        if len(valid) > 1:
+            print(f"::notice::Switcher host MiB, handles or FDs, children MiB {valid[0][2:]} to {valid[-1][2:]}")
     if "WM_PROBE_PID" in env and "PROBE_LIMITED" not in text.splitlines():
         samples = [[int(line.split()[-1]) for line in lines if line.startswith(key)]
                    for key in ("AUDIT_SCAN ", "AUDIT_SAVE ", "RESTORE_RESULT ")]

@@ -1,6 +1,6 @@
 # Performance baseline
 
-Phase 0, Debian 13 x64 cloud, Node 24.22.3 and Rust 1.100.1. The production Vite output measured **72,609 bytes** for individually gzipped JS and CSS combined. Run `pnpm build && pnpm budget`. Missing or empty assets and totals above 85,000 bytes fail.
+Phase 0, Debian 13 x64 cloud, Node 24.22.3 and Rust 1.100.1. The production Vite output measured **72,609 bytes** for individually gzipped JS and CSS combined. Run `pnpm build && pnpm budget`. Through Phase 6 the combined ceiling was 85,000 bytes. See Phase 7 for the multi-entry guards.
 
 On Windows x64 and macOS ARM64, run `python scripts/smoke.py` with the embedded debug build described in [testing](testing.md). Record OS, hardware and build mode. Compare at least five runs on identical hardware using the median and report the first cold run separately. The timer starts before process creation and includes WebView initialization, migration, navigation and exit. It is an upper bound on startup, not time to first paint.
 
@@ -128,3 +128,19 @@ Linux debug with desktop features, 21 iterations per size on one test thread. Th
 The focused no-default-features run measured 4.72 ms load and 0.534 ms planning at 500. The desktop run's 500-window adaptive plan measured 0.255 ms versus 0.222 ms in Phase 5. One Linux embedded WebView run took 1.417 s through navigation and exit with 101.5 MiB host RSS, 154.22 MiB child RSS and 0.0% sampled idle host CPU. Phase 5 measured 1.671 s, 101.3 MiB, 154.25 MiB and 0.0%. Single samples cannot establish a trend.
 
 The production build reuses already imported icons, dialog controls and restore feedback. Compressed JS and CSS rose from 83,442 to 84,914 bytes. Only 86 bytes remain under the unchanged limit. Measure bundle composition before adding UI dependencies. No new startup IPC or polling was added.
+
+## Phase 7 desktop access
+
+Node production Vite build, individually gzipped JS and CSS, excluding HTML as before. Phase 6 used 84,914 bytes in a single entry. Only 86 bytes remained. The first multi-entry build still needed about 85.5 kB at startup. Shared React, symbols, theme and IPC code avoid shipping a second framework copy. Capture, editing, shortcut settings and debug smoke are deferred. Browser preview preloads editing before offering offline use.
+
+| Asset set | Bytes | CI ceiling |
+| --- | ---: | ---: |
+| Main desktop startup | 83,907 | 85,000 |
+| Switcher including shared assets | 77,616 | 80,000 |
+| All shipped JS and CSS counted once | 93,404 | 94,000 |
+
+The shared entry accounts for about 75.5 kB, the switcher's unique assets about 2.1 kB. Settings adds about 1.2 kB. Separate chunk compression and module boundaries add overhead. The original combined limit would allow less than one tenth of the switcher's unique cost even before shortcut settings and channel support. The revised total leaves 596 bytes while the unchanged main startup guard still catches eager imports. `pnpm budget` walks static imports and CSS from the Vite manifest, then independently counts all JS and CSS including deferred and debug chunks.
+
+Linux Chromium with two Playwright workers, 20 repeated synthetic opens per size, median / maximum input to selected DOM match in ms measured 2.2 / 5.3 for 100 and 1.9 / 11.7 for 1,000. These timings exclude OS key delivery and paint. Native CI reports one cold and 20 warm dispatch-to-animation-frame samples in the embedded debug build. Compare warm medians to the 100 ms target. Read host and child memory separately, since the second WebView stays allocated after first use.
+
+One Debian x64 debug Xvfb run with desktop access disabled measured 1.151 s through smoke exit, idle host 105.9 MiB, children 153.46 MiB and host CPU 0.3%. Phase 6 measured 101.5 MiB, 154.22 MiB and 0.0%. Separate samples and short runs cannot establish a leak or long-term tray cost.

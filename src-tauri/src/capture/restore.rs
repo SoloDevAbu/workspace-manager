@@ -11,6 +11,7 @@ const MISSING: &str = "Running without an accessible window";
 const LIMIT: usize = 4096;
 type Paths = HashMap<Uuid, String>;
 pub struct Snapshot {
+    pub owner: Uuid,
     key: Uuid,
     layout: Layout,
     paths: Paths,
@@ -126,10 +127,10 @@ fn windows_key(path: &str, file: Option<&str>) -> bool {
         && tail.to_ascii_lowercase().ends_with(".exe")
 }
 pub fn read(db: &Connection, key: Uuid) -> Result<Snapshot> {
-    let (body,private,apps,windows):(String,String,usize,usize)=db.query_row(
- "SELECT body,locators,apps,windows FROM layouts JOIN snapshots USING(snapshot)
+    let (body,private,apps,windows,owner):(String,String,usize,usize,String)=db.query_row(
+ "SELECT body,locators,apps,windows,workspace FROM layouts JOIN snapshots USING(snapshot)
  WHERE snapshot=? AND version=1 AND length(CAST(body AS BLOB))<=16777216 AND length(CAST(locators AS BLOB))<=4194304",
- [key.to_string()],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).map_err(|_|INVALID_LAYOUT)?;
+ [key.to_string()],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).map_err(|_|INVALID_LAYOUT)?;
     let layout: Layout = serde_json::from_str(&body).map_err(|_| INVALID_LAYOUT)?;
     let paths = serde_json::from_str(&private).map_err(|_| INVALID_LAYOUT)?;
     validate(&layout, Native.name(), &paths)?;
@@ -139,6 +140,7 @@ pub fn read(db: &Connection, key: Uuid) -> Result<Snapshot> {
         return Err(INVALID_LAYOUT);
     }
     Ok(Snapshot {
+        owner: Uuid::parse_str(&owner).map_err(|_| INVALID_LAYOUT)?,
         key,
         layout,
         paths,
@@ -292,6 +294,8 @@ fn ranked(saved: &[Placement], live: &[&Window]) -> Vec<Option<usize>> {
 #[derive(Serialize, Default)]
 pub struct Outcome {
     #[serde(skip)]
+    pub activated: bool,
+    #[serde(skip)]
     pub placement: Duration,
     pub rows: Vec<String>,
     pub failed: usize,
@@ -441,6 +445,7 @@ fn run(
         }
         if a.windows.is_empty() {
             if !missing {
+                out.activated = true;
                 out.rows.push(format!("{name} · Already running"))
             }
             continue;
@@ -682,6 +687,7 @@ mod tests {
     }
     fn snapshot() -> Snapshot {
         Snapshot {
+            owner: Uuid::nil(),
             key: Uuid::new_v4(),
             paths: Paths::new(),
             requested: HashSet::new(),

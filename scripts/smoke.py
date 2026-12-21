@@ -76,6 +76,12 @@ def restore_probe(fixture, launch, resources=False):
           f"placement {samples[-2][-2]} us, restore {samples[-2][-1]} ms, repeat {samples[-1][-1]} ms")
 
 
+if sys.platform in ("win32", "darwin"):
+    with TemporaryDirectory() as probe:
+        result = restart([*command, "--smoke"], {**env, "WM_ACCESS_PROBE": "1", "WM_SMOKE_DIR": probe})
+        if result.returncode or "ACCESS_OK" not in result.stdout:
+            raise SystemExit("::error::Shortcut registration, tray, switcher or shutdown failed")
+
 identity = stored_id()
 with controlled_windows(sandbox.name) as fixture:
     reopened = restart([*command, "--smoke"], {**env, **fixture})
