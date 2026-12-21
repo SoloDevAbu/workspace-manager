@@ -1,0 +1,336 @@
+use super::*;
+use accessibility_sys::*;
+use core_foundation::{
+    array::CFArray,
+    base::{CFType, TCFType},
+    boolean::CFBoolean,
+    dictionary::CFDictionary,
+    number::CFNumber,
+    string::CFString,
+};
+use core_graphics::{
+    display::CGDisplay,
+    geometry::{CGPoint, CGRect, CGSize},
+    window as cg,
+};
+use objc2::MainThreadMarker;
+use objc2_app_kit::{NSApplicationActivationPolicy, NSScreen, NSWorkspace};
+use objc2_foundation::{NSNumber, NSRect, NSString};
+use std::{
+    ptr,
+    time::{Duration, Instant},
+};
+
+fn frame(r: NSRect, top: f64) -> Rect {
+    Rect {
+        x: r.origin.x,
+        y: r.origin.y,
+        width: r.size.width,
+        height: r.size.height,
+    }
+    .from_appkit(top)
+}
+fn trusted() -> bool {
+    // The no-options variant never requests a prompt.
+    unsafe { AXIsProcessTrusted() }
+}
+
+impl Platform for Native {
+    fn name(&self) -> &'static str {
+        "macOS"
+    }
+    fn request_access(&self) -> Result<()> {
+        // The option key is borrowed from ApplicationServices, retained by CFString.
+        unsafe {
+            let key = CFString::wrap_under_get_rule(kAXTrustedCheckOptionPrompt);
+            let options = CFDictionary::from_CFType_pairs(&[(key, CFBoolean::true_value())]);
+            AXIsProcessTrustedWithOptions(options.as_concrete_TypeRef());
+        }
+        Ok(())
+    }
+    fn prepare(&self) -> Result<Scan> {
+        let mtm = MainThreadMarker::new().ok_or("Main thread required")?;
+        let mut scan = Scan::new(Access::Limited);
+        let screens = NSScreen::screens(mtm);
+        if !screens.is_empty() {
+            let top = screens.objectAtIndex(0).frame().size.height;
+            for index in 0..screens.len() {
+                let screen = screens.objectAtIndex(index);
+                let number = screen
+                    .deviceDescription()
+                    .objectForKey(&NSString::from_str("NSScreenNumber"))
+                    .and_then(|n| n.downcast::<NSNumber>().ok())
+                    .map(|n| n.unsignedIntValue());
+                let primary = number
+                    .map(|id| CGDisplay::new(id).is_main())
+                    .unwrap_or(scan.report.displays.is_empty());
+                let scale = screen.backingScaleFactor();
+                scan.report.displays.push(Display {
+                    id: number.map(|id| id.to_string()),
+                    primary,
+                    bounds: frame(screen.frame(), top),
+                    work: frame(screen.visibleFrame(), top).valid(),
+                    scale: (scale > 0.).then_some(scale),
+                });
+            }
+        }
+        let apps = NSWorkspace::sharedWorkspace().runningApplications();
+        for index in 0..apps.len() {
+            let app = apps.objectAtIndex(index);
+            if app.activationPolicy() != NSApplicationActivationPolicy::Regular
+                || app.isTerminated()
+            {
+                continue;
+            }
+            let pid = app.processIdentifier();
+            if pid <= 0 {
+                continue;
+            }
+            let pid = pid as u32;
+            let id = app
+                .bundleIdentifier()
+                .map(|s| s.to_string())
+                .filter(|s| !s.is_empty());
+            let key = id
+                .clone()
+                .map(Identity::Bundle)
+                .unwrap_or(Identity::Process(pid));
+            scan.register(pid, key, app.localizedName().map(|s| s.to_string()), id);
+        }
+        Ok(scan)
+    }
+    fn detect(&self, mut scan: Scan) -> Result<Report> {
+        let mut fallback = HashSet::new();
+        if trusted() {
+            scan.report.access = Access::Accessibility;
+            let started = Instant::now();
+            let pids: Vec<_> = scan.processes.keys().copied().collect();
+            for pid in pids {
+                if started.elapsed() > Duration::from_secs(5) {
+                    scan.issue(Issue::Timeout);
+                    fallback.insert(pid);
+                    continue;
+                }
+                match ax_windows(pid) {
+                    Ok(windows) if !windows.is_empty() => {
+                        for (i, w) in windows.into_iter().enumerate() {
+                            scan.add(i, w)
+                        }
+                    }
+                    result => {
+                        if let Err(issue) = result {
+                            scan.issue(issue)
+                        }
+                        fallback.insert(pid);
+                    }
+                }
+            }
+            if !trusted() {
+                // Discard privileged data if authorization changed mid-scan.
+                scan.report.access = Access::Limited;
+                for app in &mut scan.report.apps {
+                    app.windows.clear()
+                }
+                scan.seen.clear();
+            }
+        }
+        if scan.report.access == Access::Limited || !fallback.is_empty() {
+            public_windows(&mut scan, &fallback)
+        }
+        Ok(scan.finish())
+    }
+}
+
+// AX and CG arrays below contain CF objects. Retain each borrowed value before
+// inspecting its dynamic type, so it can never outlive the containing array.
+fn element(array: &CFArray, index: isize) -> Option<CFType> {
+    let raw = *array.get(index)?;
+    (!raw.is_null()).then(|| unsafe { CFType::wrap_under_get_rule(raw) })
+}
+fn boolean(value: &CFType) -> Option<bool> {
+    value
+        .instance_of::<CFBoolean>()
+        .then(|| unsafe { CFBoolean::wrap_under_get_rule(value.as_CFTypeRef().cast()).into() })
+}
+fn geometry(position: &CFType, size: &CFType) -> Option<Rect> {
+    // The CF type check and AXValueGetValue's subtype check guard both outputs.
+    unsafe {
+        if position.type_of() != AXValueGetTypeID() || size.type_of() != AXValueGetTypeID() {
+            return None;
+        }
+        let mut p = CGPoint::new(0., 0.);
+        let mut s = CGSize::new(0., 0.);
+        if !AXValueGetValue(
+            position.as_CFTypeRef() as AXValueRef,
+            kAXValueTypeCGPoint,
+            (&mut p as *mut CGPoint).cast(),
+        ) || !AXValueGetValue(
+            size.as_CFTypeRef() as AXValueRef,
+            kAXValueTypeCGSize,
+            (&mut s as *mut CGSize).cast(),
+        ) {
+            return None;
+        }
+        Rect {
+            x: p.x,
+            y: p.y,
+            width: s.width,
+            height: s.height,
+        }
+        .valid()
+    }
+}
+fn error(code: AXError) -> Issue {
+    if code == kAXErrorCannotComplete {
+        Issue::Timeout
+    } else if code == kAXErrorInvalidUIElement {
+        Issue::Changed
+    } else {
+        Issue::Unavailable
+    }
+}
+
+fn ax_windows(pid: u32) -> std::result::Result<Vec<Window>, Issue> {
+    let started = Instant::now();
+    // All Create/Copy references are owned by RAII wrappers. Set timeouts on
+    // each proxy because a per-element timeout isn't inherited by child proxies.
+    unsafe {
+        let raw = AXUIElementCreateApplication(pid as i32);
+        if raw.is_null() {
+            return Err(Issue::Changed);
+        }
+        let _owner = CFType::wrap_under_create_rule(raw.cast());
+        if AXUIElementSetMessagingTimeout(raw, 0.12) != 0 {
+            return Err(Issue::Unavailable);
+        }
+        let attr = CFString::new("AXWindows");
+        let mut ptr = ptr::null();
+        let code = AXUIElementCopyAttributeValue(raw, attr.as_concrete_TypeRef(), &mut ptr);
+        if code != 0 || ptr.is_null() {
+            return Err(error(code));
+        }
+        let list = CFType::wrap_under_create_rule(ptr)
+            .downcast_into::<CFArray>()
+            .ok_or(Issue::Unavailable)?;
+        let keys = CFArray::from_CFTypes(
+            &[
+                "AXTitle",
+                "AXPosition",
+                "AXSize",
+                "AXMinimized",
+                "AXFullScreen",
+            ]
+            .map(CFString::new),
+        );
+        let mut result = vec![];
+        let mut seen = Vec::new();
+        for i in 0..list.len() {
+            if started.elapsed() > Duration::from_millis(450) {
+                return Err(Issue::Timeout);
+            }
+            let w = element(&list, i).ok_or(Issue::Changed)?;
+            if w.type_of() != AXUIElementGetTypeID() || seen.contains(&w) {
+                continue;
+            }
+            let proxy = w.as_CFTypeRef() as AXUIElementRef;
+            seen.push(w);
+            if AXUIElementSetMessagingTimeout(proxy, 0.12) != 0 {
+                return Err(Issue::Unavailable);
+            }
+            let mut out = ptr::null();
+            let code = AXUIElementCopyMultipleAttributeValues(
+                proxy,
+                keys.as_concrete_TypeRef(),
+                0,
+                &mut out,
+            );
+            if code != 0 || out.is_null() {
+                return Err(error(code));
+            }
+            let attrs = CFArray::wrap_under_create_rule(out);
+            let get = |index| element(&attrs, index);
+            let title = get(0)
+                .and_then(|v| v.downcast::<CFString>())
+                .map(|s| s.to_string().chars().take(1024).collect());
+            let bounds = get(1).zip(get(2)).and_then(|(p, s)| geometry(&p, &s));
+            let mini = get(3).as_ref().and_then(boolean);
+            let full = get(4).as_ref().and_then(boolean);
+            let state = match (mini, full) {
+                (Some(true), _) => Some(State::Minimized),
+                (_, Some(true)) => Some(State::Fullscreen),
+                (Some(false), Some(false)) => Some(State::Normal),
+                _ => None,
+            };
+            result.push(Window {
+                pid,
+                title,
+                bounds,
+                state,
+                visible: if mini == Some(true) {
+                    Some(false)
+                } else {
+                    None
+                },
+                display: None,
+                dpi: None,
+            });
+        }
+        Ok(result)
+    }
+}
+
+// Quartz metadata only. Never request an image or read the CG window name.
+fn public_windows(scan: &mut Scan, fallback: &HashSet<u32>) {
+    let Some(list) = cg::copy_window_info(
+        cg::kCGWindowListOptionOnScreenOnly | cg::kCGWindowListExcludeDesktopElements,
+        0,
+    ) else {
+        scan.issue(Issue::Unavailable);
+        return;
+    };
+    for i in 0..list.len() {
+        let Some(dict) = element(&list, i).and_then(|v| v.downcast_into::<CFDictionary>()) else {
+            continue;
+        };
+        // Window Server returns a CFString-keyed dictionary with CF object values.
+        let get = |key: &str| -> Option<CFType> {
+            let key = CFString::new(key);
+            let raw = *dict.find(key.as_CFTypeRef())?;
+            Some(unsafe { CFType::wrap_under_get_rule(raw) })
+        };
+        let num = |key| get(key)?.downcast::<CFNumber>()?.to_i64();
+        let Some(pid) = num("kCGWindowOwnerPID").and_then(|v| u32::try_from(v).ok()) else {
+            continue;
+        };
+        if !scan.contains(pid)
+            || (scan.report.access != Access::Limited && !fallback.contains(&pid))
+            || num("kCGWindowLayer") != Some(0)
+        {
+            continue;
+        }
+        let bounds = get("kCGWindowBounds")
+            .and_then(|v| v.downcast_into::<CFDictionary>())
+            .and_then(|d| CGRect::from_dict_representation(&d))
+            .map(|r| Rect {
+                x: r.origin.x,
+                y: r.origin.y,
+                width: r.size.width,
+                height: r.size.height,
+            });
+        let Some(id) = num("kCGWindowNumber") else {
+            continue;
+        };
+        scan.add(
+            id as usize,
+            Window {
+                pid,
+                bounds,
+                state: None,
+                visible: Some(true),
+                title: None,
+                display: None,
+                dpi: None,
+            },
+        );
+    }
+}

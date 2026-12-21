@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod detection;
 use tauri::Manager;
 use workspace_manager::{
     database,
@@ -78,6 +79,8 @@ fn main() {
         .manage(Store::default())
         .invoke_handler(tauri::generate_handler![
             health,
+            detection::detect_running,
+            detection::request_accessibility,
             change_workspace,
             save_preferences,
             smoke_complete

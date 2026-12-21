@@ -7,6 +7,7 @@ from time import monotonic, sleep
 import os
 import sys
 import psutil
+from native_probe import controlled_windows
 
 binary = Path("src-tauri/target/debug/workspace-manager")
 if sys.platform == "win32":
@@ -39,8 +40,20 @@ def stored_id():
 
 
 identity = stored_id()
-reopened = run([*command, "--smoke"], capture_output=True, text=True, env=env,
-               check=True, timeout=30)
+with controlled_windows(sandbox.name) as fixture:
+    reopened = run([*command, "--smoke"], capture_output=True, text=True,
+                   env={**env, **fixture}, timeout=30)
+    if fixture:
+        markers = set(reopened.stdout.splitlines())
+        if "PROBE_NATIVE_OK" not in markers:
+            for code in ("PROBE_APP_MISSING", "PROBE_IDENTITY_FAILED",
+                         "PROBE_GEOMETRY_FAILED", "PROBE_STATE_FAILED"):
+                if code in markers:
+                    print(f"::error::{code}")
+            raise SystemExit("Controlled native enumeration failed")
+        mode = "limited" if "PROBE_LIMITED" in markers else "standard or authorized"
+        print(f"::notice::Native fixture verified two windows and displays ({mode})")
+    reopened.check_returncode()
 if "WORKSPACE_SMOKE_OK" not in reopened.stdout or stored_id() != identity:
     raise SystemExit("Restart persistence failed")
 sandbox.cleanup()

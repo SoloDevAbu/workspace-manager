@@ -1,0 +1,111 @@
+.running {
+  overflow-wrap: anywhere;
+}
+.running .toolbar {
+  margin-bottom: 12px;
+}
+.caption {
+  margin: 6px 0 22px;
+}
+.guidance,
+.displays section,
+.appRow {
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  margin: 10px 0;
+}
+.guidance,
+.displays section {
+  padding: 16px;
+  background: var(--side);
+}
+.guidance button {
+  background: var(--wash);
+  color: var(--accent);
+  margin-top: 8px;
+}
+.displays {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr));
+  gap: 10px;
+}
+.displays strong,
+.appSummary,
+.appIcon {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.displays strong {
+  margin-bottom: 7px;
+}
+.displays svg,
+.appIcon {
+  color: var(--accent);
+}
+.running small {
+  display: block;
+}
+.appSummary {
+  width: 100%;
+  text-align: left;
+  padding: 14px 16px;
+  color: var(--ink);
+}
+.appLabel {
+  flex: 1;
+  min-width: 0;
+}
+.appIcon {
+  justify-content: center;
+  border-radius: 9px;
+  background: var(--wash);
+  width: 36px;
+  height: 36px;
+  flex: none;
+}
+.appIcon svg {
+  width: 20px;
+  height: 20px;
+}
+.appSummary[aria-expanded="true"] > svg {
+  transform: rotate(180deg);
+}
+.windowRow {
+  display: grid;
+  grid-template-columns: 3fr 2fr;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+  padding: 14px 20px 14px 62px;
+  font-size: 13px;
+}
+.windowRow p,
+.appLabel small {
+  margin-top: 3px;
+}
+.running .empty {
+  margin-top: 20px;
+}
+@media (max-width: 600px) {
+  nav {
+    flex-wrap: wrap;
+  }
+  nav button {
+    width: calc(50% - 4px);
+  }
+  .appSummary {
+    padding: 12px;
+    gap: 7px;
+  }
+  .windowRow {
+    grid-template-columns: 1fr;
+    padding: 12px 16px;
+  }
+  .running .search {
+    max-width: none;
+    flex-basis: 100%;
+  }
+  .running .toolbar {
+    flex-wrap: wrap;
+  }
+}

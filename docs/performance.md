@@ -46,3 +46,24 @@ From the project root run `pnpm exec vitest run src/model.test.tsx --reporter=ve
 Single local debug measurements. Rust loads from in-memory SQLite and uses real transactions, excluding filesystem sync, IPC and rendering. Each JS pair searches by substring with newest modification first, then filters favorites and sorts naturally by name. Measurements include assertions. Gross failure guards are 2 s for loading, 5 s for the operation batch and 2 s for the JS batch. A Playwright test separately checks rendering in batches of 48 and finding the last record.
 
 The native smoke timer now includes an isolated first migration, workspace mutations and preference writes before Settings navigation. A subsequent untimed process reopens the database to check identity and persisted settings. Idle sampling and Phase 0 thresholds are unchanged. Use the PR check notices for target observations.
+
+## Phase 2 detection
+
+The production frontend measured **81,327 compressed bytes** against the unchanged 85,000-byte limit. That adds 2,392 bytes over Phase 1 and leaves 3,673 bytes of headroom. Detection does not run on normal startup or in the timed smoke launch.
+
+| Linux debug median, five runs | Phase 1 | Phase 2 |
+| --- | ---: | ---: |
+| Launch through navigation and exit | 1.855 s | 1.006 s |
+| Host RSS | 100.3 MiB | 100.6 MiB |
+| Sampled idle CPU | 0.0% | 0.0% |
+
+These cloud measurements include the workspace smoke operations, exclude WebView helper memory and vary with runner load. They do not establish a startup speedup or capture target OS scan latency.
+
+| Synthetic windows | 100 Rust scans (ms) | 100 local filters (ms) | Expanded React render (ms) |
+| ---: | ---: | ---: | ---: |
+| 10 | 1.55 | 7.11 | 6.89 |
+| 50 | 7.75 | 6.60 | 5.38 |
+| 100 | 16.15 | 5.64 | 6.86 |
+| 500 | 85.85 | 9.19 | 61.48 |
+
+Run `cargo test --locked --no-default-features --manifest-path src-tauri/Cargo.toml --test detection repeated_processing -- --nocapture` for debug filtering, identity grouping, deduplication, display assignment and sorting from scratch 100 times. Each group has two instances and ten windows. Run `pnpm exec vitest run src/detection.test.tsx --reporter=verbose --silent=false` for filtering plus React static markup generation with every row expanded. The JS columns are medians from five runs including assertions and cold-start effects. Times exclude OS messaging, IPC and browser paint. UI tests separately exercise manual refresh and discarded stale results. Desktop tests use controlled windows during the untimed restart and stop the fixture before idle sampling.
