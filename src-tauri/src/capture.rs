@@ -46,6 +46,8 @@ pub struct Layout {
 }
 #[derive(Serialize, Deserialize)]
 struct Screen {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hint: Option<String>,
     id: Uuid,
     bounds: Rect,
     work: Option<Rect>,
@@ -67,7 +69,7 @@ enum Kind {
     Ambiguous,
     Unavailable,
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Placement {
     id: Uuid,
     instance: Uuid,
@@ -109,6 +111,7 @@ impl Session {
             .displays
             .iter()
             .map(|d| Screen {
+                hint: d.hint.clone(),
                 id: Uuid::new_v4(),
                 bounds: d.bounds,
                 work: d.work,
@@ -308,6 +311,7 @@ pub(crate) fn duplicate(db: &Connection, source: Uuid, dest: Uuid) -> Result<()>
     Ok(())
 }
 
+pub mod monitors;
 pub mod restore;
 #[cfg(test)]
 mod tests;

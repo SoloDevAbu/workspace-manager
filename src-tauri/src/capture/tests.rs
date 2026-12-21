@@ -14,6 +14,7 @@ fn fixture(n: usize) -> Report {
             height: 900.,
         };
         scan.report.displays.push(Display {
+            hint: None,
             id: Some("temporary".into()),
             bounds,
             primary: x == 0.,
@@ -300,4 +301,35 @@ fn capture_into_new_workspace_is_atomic_and_single_use() {
     let mut conflict = Session::new(fixture(2)).unwrap();
     assert!(conflict.save(&mut db, conflict.token, &all, new()).is_err());
     assert_eq!(workspace::load(&db).unwrap().items.len(), 1);
+}
+
+#[test]
+fn saved_desktop_survives_undocking_and_reopening() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("desktop");
+    let mut db = initialize(&path).unwrap();
+    let mut report = fixture(1);
+    for (i, d) in report.displays.iter_mut().enumerate() {
+        d.hint = Some(crate::platform::fingerprint(&i.to_string()));
+    }
+    let mut displays = report.displays.clone();
+    let mut session = Session::new(report).unwrap();
+    let key = session
+        .save(&mut db, session.token, &[pick(vec![0])], new())
+        .unwrap()
+        .layout
+        .unwrap()
+        .id;
+    drop(db);
+    let db = initialize(&path).unwrap();
+    let layout = load(&db, key).unwrap();
+    let w = &layout.apps[0].windows[0];
+    assert_eq!(w.bounds, Some(displays[1].bounds));
+    let fallback = monitors::Plan::new(&layout, key, &displays[..1], None).unwrap();
+    assert_eq!(fallback.target(w), Ok(Some(displays[0].bounds)));
+    let again = load(&db, key).unwrap();
+    displays.reverse();
+    let original = monitors::Plan::new(&again, key, &displays, None).unwrap();
+    assert_eq!(original.target(&again.apps[0].windows[0]), Ok(w.bounds));
+    assert_eq!(again.displays[1].hint, displays[0].hint);
 }

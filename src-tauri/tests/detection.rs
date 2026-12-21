@@ -11,6 +11,7 @@ fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
 }
 fn display(x: f64, scale: f64) -> Display {
     Display {
+        hint: None,
         id: None,
         bounds: rect(x, 0., 1440., 900.),
         work: None,

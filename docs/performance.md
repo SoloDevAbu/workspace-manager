@@ -101,3 +101,16 @@ The matcher uses two passes at most with quadratic comparisons within one applic
 Phase 3 startup investigation found that the capture fixture runs outside the first launch timer. That timer includes process and WebView startup, fresh database creation, workspace edits, navigation and exit. In a Linux microcheck with Python SQLite 3.53.1, 31 separate fresh file opens, immediate schema transactions, user_version updates and closes per variant took median 14.94 ms through 002 and 12.11 ms through 003. This did not reproduce a hundreds-of-milliseconds migration regression. It does not isolate WebView startup or match native runner hardware. Compare fixed-host cold and warm starts separately during the planned audit.
 
 - [Phase 4.1 measurements, fixes and remaining risks](audit-4.1.md)
+
+## Phase 5 display routing
+
+Linux debug, single test thread. The adaptive_scale test times a fresh eight-to-three plan and all target calculations with synthetic inputs. It excludes OS enumeration, reciprocal matching and native writes.
+
+| Windows | Median µs (21 samples) | Maximum µs |
+| ---: | ---: | ---: |
+| 10 | 20.6 | 179.8 |
+| 50 | 33.0 | 102.9 |
+| 100 | 52.0 | 197.7 |
+| 500 | 221.6 | 631.0 |
+
+In the same process the unchanged five-sample reciprocal matcher measured 0.481 ms distinct and 37.19 ms shifted at 500 windows. Phase 4.1 recorded 0.515 and 43.27 ms. Differences between runs do not establish a speedup. Source and target planning happens once per restore, outside candidate comparisons. The UI grew from 82,672 to 83,442 gzip bytes, leaving 1,558 under the unchanged 85,000 guard. One Linux debug WebView smoke took 1.671 s through navigation and exit, with idle host RSS 101.3 MiB, child RSS 154.25 MiB and host CPU 0.0%. This is a single shell sample and excludes physical display changes.

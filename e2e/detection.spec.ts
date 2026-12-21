@@ -314,7 +314,7 @@ test("capture selection, review, cancel, update and remove a synthetic layout", 
     },
   ]);
   await click("Studio");
-  await page.locator("summary").click();
+  await page.locator("summary").filter({ hasText: "Atlas Editor" }).click();
   await expect(page.getByText(/Maximized.*-1920/)).toBeVisible();
   if (process.env.CAPTURE_SCREENSHOT)
     await page.screenshot({ path: "docs/screenshots/saved.png" });

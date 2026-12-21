@@ -160,3 +160,40 @@ dialog section p small {
 details p {
   margin-top: 6px;
 }
+.screens > div,
+.screens label {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.screens > div {
+  align-items: start;
+  margin-bottom: 12px;
+}
+.screens > div > div {
+  flex: 1;
+  min-width: 120px;
+}
+.screens svg {
+  width: 100%;
+  height: 84px;
+  display: block;
+  color: var(--accent);
+  margin: 10px 0;
+}
+.screens select {
+  max-width: 100%;
+  font: inherit;
+}
+.screens label {
+  margin: 6px 0;
+}
+.screens small {
+  display: block;
+  margin-top: 8px;
+}
+.screens + .primary {
+  margin: 0 8px 8px 0;
+}

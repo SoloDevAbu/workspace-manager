@@ -44,3 +44,11 @@ Select **Restore** on a captured card or in its details. Workspace Manager check
 Windows uses the exact saved executable location. Automatic startup is restricted to verified GUI executable paths under Program Files. On macOS grant Accessibility in System Settings, then retry. Launch requires a unique installed bundle in Applications or System Applications. For portable, moved or inaccessible apps, open them yourself and retry or capture an updated layout. The app cannot reproduce documents, tabs or arbitrary extra windows. If identical windows cannot be distinguished, they are skipped.
 
 ![Restore with a synthetic desktop](docs/screenshots/restore.png)
+
+## Restore on different displays
+
+Choose **Restore** on the card for automatic mapping. In workspace details compare **Saved** with **Connected**. Expand a screen to check orientation, scale and usable bounds. Choose a destination beside a saved display to override Auto for that restore. If the dock changes, reopen details before using an override.
+
+Normal windows adapt to usable space. When several occupied screens share one destination, each gets a region. Maximized windows use the whole work area. Reconnect the original displays and restore again to recover the saved coordinates without capturing again. Application limits and ambiguous window identities can prevent exact recovery.
+
+![Display mapping with synthetic screen geometry](docs/screenshots/monitors.png)
