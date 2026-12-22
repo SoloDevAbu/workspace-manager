@@ -64,6 +64,7 @@ pub struct Access {
     quitting: AtomicBool,
     recording: AtomicBool,
     paint: AtomicBool,
+    reviewed: AtomicBool,
 }
 #[derive(Serialize)]
 pub struct Settings {
@@ -391,6 +392,12 @@ fn catalog(i: &Index) -> Catalog {
 pub fn quick_action(window: WebviewWindow, action: String) -> Result<()> {
     let app = window.app_handle();
     match window.label() {
+        "main" if probe() && action == "reviewed" => {
+            app.state::<Access>()
+                .reviewed
+                .store(true, Ordering::Release);
+            return Ok(());
+        }
         "main" if action == "switch" => {}
         "quick" => {
             if action == "paint" && probe() {
@@ -700,23 +707,25 @@ fn probe_windows(app: &AppHandle) -> Result<()> {
     };
     let state = app.state::<Access>();
     let global = app.global_shortcut();
-    tray(app).map_err(|_| BAD)?;
-    if app.tray_by_id(TRAY).is_none() {
-        return Err(BAD);
-    }
+    // Both bindings and close behavior must have come through startup IPC and SQLite.
     let main = app.get_webview_window("main").ok_or(BAD)?;
-    let mut prefs = Preferences::default();
-    prefs.config.tray = true;
-    prefs.config.keys = [("switch".into(), "Ctrl+Alt+Shift+9".into())].into();
     let key = "Ctrl+Alt+Shift+9".parse::<Shortcut>().map_err(|_| BAD)?;
+    let direct = "Ctrl+Alt+Shift+8".parse::<Shortcut>().map_err(|_| BAD)?;
+    if app.tray_by_id(TRAY).is_none() || !global.is_registered(key) || !global.is_registered(direct)
     {
-        let store = app.state::<super::Store>();
-        let db = store.lock().unwrap();
-        apply(app, db.as_ref().ok_or(BAD)?, prefs, false)?;
-    }
-    if !global.is_registered(key) {
         return Err(BAD);
     }
+    let press = |key: Shortcut| -> Result<()> {
+        let action = state
+            .index
+            .lock()
+            .unwrap()
+            .key_event(key.id(), true)
+            .ok_or(BAD)?;
+        dispatch(app, &action);
+        state.index.lock().unwrap().key_event(key.id(), false);
+        Ok(())
+    };
     main.close().map_err(|_| BAD)?;
     wait(&|| !main.is_visible().unwrap_or(true))?;
     println!("ACCESS_HIDDEN");
@@ -726,14 +735,7 @@ fn probe_windows(app: &AppHandle) -> Result<()> {
     for _ in 0..21 {
         state.paint.store(false, Ordering::Release);
         let start = Instant::now();
-        let action = state
-            .index
-            .lock()
-            .unwrap()
-            .key_event(key.id(), true)
-            .ok_or(BAD)?;
-        dispatch(app, &action);
-        state.index.lock().unwrap().key_event(key.id(), false);
+        press(key)?;
         wait(&|| state.paint.load(Ordering::Acquire) && !state.opening.load(Ordering::Acquire))?;
         println!("ACCESS_READY {}", start.elapsed().as_micros());
         let quick = app.get_webview_window("quick").ok_or(BAD)?;
@@ -741,8 +743,21 @@ fn probe_windows(app: &AppHandle) -> Result<()> {
         wait(&|| !quick.is_visible().unwrap_or(true))?;
         sleep(Duration::from_millis(40))
     }
-    dispatch(app, "settings");
-    wait(&|| main.is_visible().unwrap_or(false))?;
+    if main.is_visible().unwrap_or(true) {
+        return Err(BAD);
+    }
+    if let Some(secs) = std::env::var("WM_TRAY_SOAK_SECONDS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|s| *s > 0)
+    {
+        println!("ACCESS_IDLE");
+        sleep(Duration::from_secs(secs.min(3600)));
+        println!("ACCESS_IDLE");
+    }
+    press(direct)?;
+    wait(&|| main.is_visible().unwrap_or(false) && state.reviewed.load(Ordering::Acquire))?;
+    println!("ACCESS_REVIEW_OK");
     global.unregister(key).map_err(|_| BAD)?;
     if global.is_registered(key) {
         return Err(BAD);

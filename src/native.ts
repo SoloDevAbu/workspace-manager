@@ -71,11 +71,16 @@ export async function savePreferences(prefs: Preferences) {
 let ready = 0;
 export async function health() {
   if (!isTauri())
-    return { ...preview(), status: "Browser preview", smoke: false };
-  const [platform, smoke, state] =
-    await invoke<[string, boolean, Dashboard]>("health");
+    return {
+      ...preview(),
+      status: "Browser preview",
+      smoke: false,
+      probe: false,
+    };
+  const [platform, smoke, state, probe] =
+    await invoke<[string, boolean, Dashboard, boolean]>("health");
   if (smoke) ready = performance.now();
-  return { ...state, status: "Ready · " + platform, smoke };
+  return { ...state, status: "Ready · " + platform, smoke, probe };
 }
 
 export async function smoke(state: Dashboard & { status: string }) {

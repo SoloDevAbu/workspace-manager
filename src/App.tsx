@@ -109,7 +109,7 @@ function Shell({ initial }: { initial: State }) {
     [items, query, favorites, prefs.sort],
   );
   useEffect(() => {
-    if (initial.smoke) void smoke(initial);
+    if (initial.smoke && !initial.probe) void smoke(initial);
   }, [initial]);
   useEffect(() => {
     if (!notice) return;
@@ -272,11 +272,14 @@ function Shell({ initial }: { initial: State }) {
     }
   });
   useEffect(() => {
-    if (supported && !initial.smoke)
+    if (supported && (!initial.smoke || initial.probe))
       void connect((a) => handle(a))
-        .then(setAccess)
+        .then((access) => {
+          setAccess(access);
+          if (initial.probe) void smoke(initial);
+        })
         .catch(() => tell("Desktop shortcuts unavailable"));
-  }, [supported, initial.smoke]);
+  }, [supported, initial]);
   const action = supported && (
     <button disabled={busy} onClick={() => capture(null)}>
       Capture current desktop

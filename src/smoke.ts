@@ -7,12 +7,32 @@ import {
   restoreLayout,
   beginCapture,
   saveCapture,
+  quickAction,
 } from "./native";
 // Only requested by the debug executable in an isolated temporary directory.
 export async function smoke(
-  state: Dashboard & { status: string },
+  state: Dashboard & { status: string; probe?: boolean },
   complete: () => void,
 ) {
+  if (state.probe) {
+    // A real main-window restore must surface review before any launch can occur.
+    const observer = new MutationObserver(() => {
+      if (
+        document.querySelector("dialog.restore[open] [role=status]")
+          ?.textContent === "Review launch sequence"
+      ) {
+        observer.disconnect();
+        void quickAction("reviewed");
+      }
+    });
+    observer.observe(document.body, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+    });
+    complete();
+    return;
+  }
   const first = state.items[0];
   if (!first) {
     const a = await changeWorkspace({

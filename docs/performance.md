@@ -135,12 +135,14 @@ Node production Vite build, individually gzipped JS and CSS, excluding HTML as b
 
 | Asset set | Bytes | CI ceiling |
 | --- | ---: | ---: |
-| Main desktop startup | 83,907 | 85,000 |
-| Switcher including shared assets | 77,616 | 80,000 |
-| All shipped JS and CSS counted once | 93,404 | 94,000 |
+| Main desktop startup | 83,929 | 85,000 |
+| Switcher including shared assets | 77,623 | 80,000 |
+| All shipped JS and CSS counted once | 93,566 | 94,000 |
 
-The shared entry accounts for about 75.5 kB, the switcher's unique assets about 2.1 kB. Settings adds about 1.2 kB. Separate chunk compression and module boundaries add overhead. The original combined limit would allow less than one tenth of the switcher's unique cost even before shortcut settings and channel support. The revised total leaves 596 bytes while the unchanged main startup guard still catches eager imports. `pnpm budget` walks static imports and CSS from the Vite manifest, then independently counts all JS and CSS including deferred and debug chunks.
+The shared entry accounts for about 75.5 kB, the switcher's unique assets about 2.1 kB. Settings adds about 1.2 kB. Separate chunk compression and module boundaries add overhead. The original combined limit would allow less than one tenth of the switcher's unique cost even before shortcut settings and channel support. The revised total leaves 434 bytes while the unchanged main startup guard still catches eager imports. `pnpm budget` walks static imports and CSS from the Vite manifest, then independently counts all JS and CSS including deferred and debug chunks.
 
-Linux Chromium with two Playwright workers, 20 repeated synthetic opens per size, median / maximum input to selected DOM match in ms measured 2.2 / 5.3 for 100 and 1.9 / 11.7 for 1,000. These timings exclude OS key delivery and paint. Native CI reports one cold and 20 warm dispatch-to-animation-frame samples in the embedded debug build. Compare warm medians to the 100 ms target. Read host and child memory separately, since the second WebView stays allocated after first use.
+Linux Chromium with two Playwright workers, 20 repeated synthetic opens per size, median / maximum input to selected DOM match in ms measured 1.6 / 5.0 for 100 and 1.8 / 5.7 for 1,000. These timings exclude OS key delivery and paint. Native CI reports one cold and 20 warm dispatch-to-animation-frame samples in the embedded debug build. Compare warm medians to the 100 ms target. Read host and child memory separately, since the second WebView stays allocated after first use.
 
-One Debian x64 debug Xvfb run with desktop access disabled measured 1.151 s through smoke exit, idle host 105.9 MiB, children 153.46 MiB and host CPU 0.3%. Phase 6 measured 101.5 MiB, 154.22 MiB and 0.0%. Separate samples and short runs cannot establish a leak or long-term tray cost.
+One Debian x64 debug Xvfb run with desktop access disabled measured 1.244 s through smoke exit, idle host 104.7 MiB, children 153.42 MiB and host CPU 0.3%. Phase 6 measured 101.5 MiB, 154.22 MiB and 0.0%. Separate samples and short runs cannot establish a leak or long-term tray cost.
+
+The first hosted debug runs before adding the longer idle interval measured Windows x64 cold 390.20 ms and warm median / max 30.68 / 38.13 ms, macOS ARM64 cold 645.37 ms and warm 40.44 / 148.93 ms. A macOS retry triggered by a failed installer artifact download measured cold 521.92 ms and warm 38.23 / 92.24 ms. The warm median reached the target on both platforms, with a Mac outlier above it. These samples begin at Rust dispatch and end at a frame callback. They exclude physical keyboard input and compositor latency. Windows handles held at 374 while child RSS rose from 363.04 to 372.19 MiB. Mac descriptors held at 8 and separate child data was unavailable. See the [longer idle procedure](testing.md#phase-7-desktop-access) for checking growth after the burst.

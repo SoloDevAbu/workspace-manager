@@ -57,7 +57,7 @@ async fn with_db<T: Send + 'static>(
 }
 
 #[tauri::command]
-async fn health(window: tauri::WebviewWindow) -> Result<(&'static str, bool, Dashboard)> {
+async fn health(window: tauri::WebviewWindow) -> Result<(&'static str, bool, Dashboard, bool)> {
     if let Some(t) = BOOT.get() {
         println!("AUDIT_HEALTH {}", t.elapsed().as_micros())
     }
@@ -69,7 +69,7 @@ async fn health(window: tauri::WebviewWindow) -> Result<(&'static str, bool, Das
             println!("AUDIT_LOAD {}", start.elapsed().as_micros())
         }
         access::seed(&app, &dashboard.items, &dashboard.prefs.theme);
-        Ok((Native.name(), smoke_mode(), dashboard))
+        Ok((Native.name(), smoke_mode(), dashboard, access::probe()))
     })
     .await
 }

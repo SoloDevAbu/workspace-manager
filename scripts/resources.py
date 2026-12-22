@@ -36,11 +36,14 @@ def sample(process):
 
 
 def restart(command, env):
-    checkpoints, lines = [], []
+    checkpoints, lines, idle = [], [], []
+    soak = min(3600, max(0, int(env.get("WM_TRAY_SOAK_SECONDS") or 0))) if "WM_ACCESS_PROBE" in env else 0
 
     def collect():
         for line in process.stdout:
             lines.append(line)
+            if line.strip() == "ACCESS_IDLE":
+                idle.append(sample(process))
             if "WM_ACCESS_PROBE" in env and line.strip() == "ACCESS_HIDDEN":
                 # Only the singleton should retain the isolated tray and database.
                 with psutil.Popen(command, stdout=PIPE, text=True, env=env) as second:
@@ -58,7 +61,7 @@ def restart(command, env):
         process = psutil.Popen(command, stdout=PIPE, text=True, env=env)
         try:
             reader = pool.submit(collect)
-            process.wait(timeout=30)
+            process.wait(timeout=30 + soak)
             reader.result(timeout=3)
         finally:
             if process.is_running():
@@ -69,6 +72,15 @@ def restart(command, env):
     startup(text, "Reopen")
     if "WM_ACCESS_PROBE" in env:
         samples = [int(line.split()[-1]) / 1000 for line in lines if line.startswith("ACCESS_READY ")]
+        if soak:
+            if len(idle) != 2 or not all(idle):
+                raise SystemExit("::error::Hidden tray samples missing")
+            a, b = idle
+            cpu = 100 * (b[1] - a[1]) / (b[0] - a[0])
+            print(f"::notice::Hidden tray {soak}s host MiB, handles or FDs, children MiB "
+                  f"{a[2:]} to {b[2:]}, host CPU {cpu:.2f}%")
+            if cpu > 25 or b[2] > 300:
+                raise SystemExit("::error::Hidden host exceeded idle thresholds")
         if len(samples) != 21:
             raise SystemExit(f"::error::Only {len(samples)} switcher opens completed")
         print(f"::notice::Shortcut dispatch to switcher frame ms cold {samples[0]}, "

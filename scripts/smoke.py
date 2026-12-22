@@ -76,13 +76,29 @@ def restore_probe(fixture, launch, resources=False):
           f"placement {samples[-2][-2]} us, restore {samples[-2][-1]} ms, repeat {samples[-1][-1]} ms")
 
 
+identity = stored_id()
 if sys.platform in ("win32", "darwin"):
     with TemporaryDirectory() as probe:
-        result = restart([*command, "--smoke"], {**env, "WM_ACCESS_PROBE": "1", "WM_SMOKE_DIR": probe})
-        if result.returncode or "ACCESS_OK" not in result.stdout:
-            raise SystemExit("::error::Shortcut registration, tray, switcher or shutdown failed")
+        # Clone only the synthetic record. No resource is ever approved.
+        source = sqlite3.connect(root / "smoke.sqlite")
+        db = sqlite3.connect(Path(probe) / "smoke.sqlite")
+        try:
+            source.backup(db)
+            keys = {"switch": "Ctrl+Alt+Shift+9", identity: "Ctrl+Alt+Shift+8"}
+            access = dict(config=dict(tray=True, keys=keys), recent=[])
+            db.execute("INSERT INTO preferences(key,value) VALUES('activation',?)", [json.dumps(access)])
+            entry = dict(kind="Website", target="https://example.invalid/", directory="", name="Fixture",
+                         enabled=True, delay=0, skip=False, code=False, new_window=False)
+            db.execute("INSERT INTO resource_lists(owner,body) VALUES(?,?)", (identity, json.dumps([entry])))
+            db.commit()
+        finally:
+            db.close()
+            source.close()
+        result = restart([*command, "--smoke"], {**env, "WM_ACCESS_PROBE": "1", "WM_SMOKE_DIR": probe,
+                                                "WM_RESTORE_FIXTURE": "review-only"})
+        if result.returncode or "ACCESS_OK" not in result.stdout or "ACCESS_REVIEW_OK" not in result.stdout:
+            raise SystemExit("::error::Shortcut registration, tray, switcher, review or shutdown failed")
 
-identity = stored_id()
 with controlled_windows(sandbox.name) as fixture:
     reopened = restart([*command, "--smoke"], {**env, **fixture})
     if fixture:
