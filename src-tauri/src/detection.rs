@@ -532,6 +532,12 @@ pub async fn restore_layout(
                 .push(format!("{} shared resources already opened", reused));
             manual.activated = true;
         }
+        // The fixture supplies its route only on the initial move. Keep
+        // reapplication and the final no-op free of test-only mutations.
+        #[cfg(debug_assertions)]
+        let verify_switch = super::smoke_mode()
+            && mapping.is_some()
+            && std::env::var_os("WM_SWITCH_TEST").is_some();
         let mut desktop = None;
         let mut result = if stop() || snapshot.is_none() {
             if stop() && manual.failed == 0 {
@@ -604,10 +610,7 @@ pub async fn restore_layout(
                 )
             }
             #[cfg(debug_assertions)]
-            if super::smoke_mode()
-                && std::env::var_os("WM_SWITCH_TEST").is_some()
-                && out.session.undo
-            {
+            if verify_switch && out.session.undo {
                 let d = desktop.as_ref().ok_or(platform::BLOCKED)?;
                 session.probe(Context {
                     desktop: d,

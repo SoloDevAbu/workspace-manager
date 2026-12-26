@@ -182,9 +182,9 @@ Use `cargo test --locked --manifest-path src-tauri/Cargo.toml --features tauri/c
 
 | Windows | Switch median / max ms | Undo median / max ms |
 | ---: | ---: | ---: |
-| 10 | 0.064 / 0.097 | 0.029 / 0.035 |
-| 50 | 0.215 / 0.365 | 0.085 / 0.144 |
-| 100 | 0.579 / 1.053 | 0.205 / 0.542 |
-| 500 | 5.694 / 89.878 | 3.636 / 5.900 |
+| 10 | 0.020 / 0.365 | 0.005 / 0.020 |
+| 50 | 0.117 / 0.445 | 0.035 / 0.050 |
+| 100 | 0.247 / 2.391 | 0.098 / 0.481 |
+| 500 | 4.824 / 7.188 | 2.578 / 5.633 |
 
 The shared cloud host showed scheduling outliers. An earlier run immediately after a large binary link reached 468.252 ms for one 500-window sample. Treat these as descriptive measurements, not latency guarantees. The two-worker Chromium regression run measured median input-to-selection of 2.3 ms at 100 and 2.4 ms at 1,000 workspaces.

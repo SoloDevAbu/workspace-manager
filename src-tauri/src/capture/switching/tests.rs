@@ -312,3 +312,76 @@ fn switching_scale() {
         );
     }
 }
+
+#[test]
+fn dock_change_requires_same_displays_and_safe_original_bounds() {
+    let mut d = Fake::sample(1);
+    let b = Rect {
+        x: 0.,
+        y: 0.,
+        width: 1024.,
+        height: 768.,
+    };
+    let display = Display {
+        id: Some("display".into()),
+        hint: None,
+        scale: Some(2.),
+        primary: true,
+        bounds: b,
+        work: Some(b),
+    };
+    d.displays.push(display.clone());
+    let mut s = Session::default();
+    let p = policy(Mode::Previous);
+    let inventory = || Ok(d.displays.clone());
+    for (id, mut out) in [(Uuid::nil(), d.trace(1)), (Uuid::new_v4(), d.trace(0))] {
+        s.finish(
+            id,
+            &p,
+            Some(Context {
+                inventory: &inventory,
+                ..d.context()
+            }),
+            None,
+            HashSet::new(),
+            false,
+            &mut out,
+        )
+    }
+    assert!(s.view.undo);
+    for current in [
+        Display {
+            scale: Some(1.),
+            ..display.clone()
+        },
+        Display {
+            work: Some(Rect { height: 200., ..b }),
+            ..display.clone()
+        },
+        Display {
+            id: Some("other".into()),
+            ..display.clone()
+        },
+    ] {
+        let out = s
+            .undo(Context {
+                inventory: &|| Ok(vec![current.clone()]),
+                ..d.context()
+            })
+            .unwrap();
+        assert_eq!((out.restored, out.failed), (0, 1));
+        assert!(s.view.undo);
+    }
+    let dock = Display {
+        work: Some(Rect { height: 710., ..b }),
+        ..display
+    };
+    let out = s
+        .undo(Context {
+            inventory: &|| Ok(vec![dock.clone()]),
+            ..d.context()
+        })
+        .unwrap();
+    assert_eq!((out.restored, out.failed), (1, 0));
+    assert!(!s.view.undo);
+}

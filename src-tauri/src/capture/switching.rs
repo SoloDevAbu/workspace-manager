@@ -149,9 +149,9 @@ pub struct Session {
     origin: View,
     prior: Trace,
     prior_resources: HashSet<String>,
-    prior_topology: String,
+    prior_topology: Vec<Display>,
     incomplete_undo: bool,
-    topology: String,
+    topology: Vec<Display>,
     pending: Option<Uuid>,
 }
 pub struct Context<'a, D> {
@@ -184,10 +184,48 @@ impl<D: Operations> Context<'_, D> {
         }
         self.desktop.windows(&p)
     }
-    fn topology(&self) -> String {
-        monitors::revision(Uuid::nil(), self.desktop.displays())
+    fn topology(&self) -> Vec<Display> {
+        self.desktop.displays().to_vec()
     }
 }
+// A Dock animation can change visibleFrame without changing the desktop
+// coordinate system. Keep the original order and every other display field.
+fn same_screens(original: &[Display], current: &[Display]) -> bool {
+    original.len() == current.len()
+        && original.iter().zip(current).all(|(a, b)| {
+            a.id == b.id
+                && a.hint == b.hint
+                && a.scale == b.scale
+                && a.primary == b.primary
+                && a.bounds == b.bounds
+        })
+}
+const SCREENS_CHANGED: &str = "Reconnect the original displays to undo";
+const WORK_CHANGED: &str = "Original window no longer fits the work area";
+fn safe_return(original: &[Display], current: &[Display], before: &Window) -> Result<()> {
+    if original == current {
+        return Ok(());
+    }
+    if !same_screens(original, current) {
+        return Err(SCREENS_CHANGED);
+    }
+    let b = before.bounds.ok_or(WORK_CHANGED)?;
+    if before.state == Some(State::Normal)
+        && current.iter().any(|d| {
+            d.work.is_some_and(|r| {
+                b.x >= r.x
+                    && b.y >= r.y
+                    && b.x + b.width <= r.x + r.width
+                    && b.y + b.height <= r.y + r.height
+            })
+        })
+    {
+        Ok(())
+    } else {
+        Err(WORK_CHANGED)
+    }
+}
+
 impl Session {
     pub fn forget(&mut self, id: Uuid) {
         if self.view.active == Some(id) {
@@ -408,12 +446,13 @@ impl Session {
         if self.undo.is_empty() {
             return Err("Nothing to undo");
         }
-        if self.topology != c.topology() {
-            return Err("Reconnect the original displays to undo");
+        if !same_screens(&self.topology, c.desktop.displays()) {
+            return Err(SCREENS_CHANGED);
         }
         self.pending = None;
         let mut out = Outcome::default();
-        let mut guard = monitors::Guard::default();
+        let mut checked: Option<Instant> = None;
+        let mut screens = vec![];
         let mut cached = None;
         while let Some(r) = self.undo.last() {
             if (c.stop)() {
@@ -428,7 +467,11 @@ impl Session {
                     cached = Some((r.key.clone(), c.live(&r.key)?))
                 }
                 let l = c.find(r, &cached.as_ref().unwrap().1)?;
-                guard.check(c.desktop.displays(), c.inventory)?;
+                if checked.is_none_or(|t| t.elapsed() >= Duration::from_millis(100)) {
+                    screens = (c.inventory)().map_err(|_| "Display check unavailable")?;
+                    checked = Some(Instant::now());
+                }
+                safe_return(&self.topology, &screens, &r.before)?;
                 if c.desktop.ticket(l).as_ref() != Some(&r.ticket) {
                     return Err(CHANGED);
                 }
@@ -437,7 +480,10 @@ impl Session {
             })();
             if let Err(e) = result {
                 out.issue("Undo", e);
-                if e == CANCELLED {
+                if matches!(
+                    e,
+                    CANCELLED | SCREENS_CHANGED | WORK_CHANGED | "Display check unavailable"
+                ) {
                     break;
                 }
                 self.incomplete_undo = true;
@@ -522,6 +568,9 @@ fn probe_failure(out: &Outcome) {
         "Window state change not confirmed",
         "Could not verify undo",
         "Displays changed. Retry to remap.",
+        SCREENS_CHANGED,
+        WORK_CHANGED,
+        "Display check unavailable",
     ] {
         if out.rows.iter().any(|r| r.ends_with(reason)) {
             println!("SWITCH_STAGE {reason}")
