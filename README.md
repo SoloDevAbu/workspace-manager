@@ -72,3 +72,19 @@ Keep the desktop app running and press **Ctrl+Alt+Space** (Control+Option+Space 
 **Ctrl+Alt+C** opens the capture preview. **Ctrl+Alt+W** shows or hides the main window. In Settings, select an action or workspace, click Record and press a combination with at least two modifiers and a physical letter, digit or Space. Remove clears one assignment. Reset shortcuts restores the three defaults and clears workspace bindings. If a combination is reserved or used by another app, choose another.
 
 Enable **Keep running** in Settings to close to the Windows tray or Mac menu bar. Use its menu for favorites, recent workspaces, commands and Quit. Opening a second copy shows the original window. Every restore uses the same progress, cancellation and launch review dialogs. Browser preview has no system shortcuts, tray or native switching.
+
+## Edit a captured layout
+
+Open a workspace with a captured arrangement, then choose **Edit layout**. The canvas shows the displays saved at capture time, including their usable work areas. Colored initials identify applications without storing titles, screenshots or app artwork. Window numbers distinguish windows with the same label.
+
+![Light editor with synthetic windows](docs/screenshots/editor-light.png)
+
+- Drag a window or use the Display menu. Resize with the eight handles, or enter exact X, Y, width and height values. Positions are signed desktop coordinates. macOS uses points and Windows uses pixels.
+- Shift-click windows in the list or on the canvas to select a group. Use arrow keys to move, Shift with arrows to resize, and Control or Command for steps of ten. Toggle snapping or hold Alt during a drag for free movement.
+- Choose a preset to preview the selection on the first selected display. Adjust the gap and choose **Apply**. Center and Fill take one window. Columns and Rows divide the work area equally. For asymmetric splits select the larger window first.
+- Scroll to zoom around the pointer. Drag the background to pan, use the Pan tool over a window, or use Alt and the arrow keys on the canvas. **Fit** returns to the complete saved desktop.
+- Undo and Redo work within the draft. **Reset** brings back the stored positions. **Cancel** lets you discard changes. **Save as new workspace** creates an independent copy including resources. **Save** updates the original. Use **Restore** separately to affect real windows.
+
+Windows without geometry and minimized, maximized, fullscreen or unknown states are read-only. Capture them in the normal state to edit their rectangles. Monitor overrides in workspace details still apply only to a single restore.
+
+![Dark editor with synthetic windows](docs/screenshots/editor-dark.png)

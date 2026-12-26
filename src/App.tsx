@@ -238,6 +238,10 @@ function Shell({ initial }: { initial: State }) {
 
   const [active, activate] = useState<Workspace>();
   const handle = useEffectEvent((action: string) => {
+    if (action === "close-editor") {
+      window.dispatchEvent(new Event("editor-close"));
+      return;
+    }
     if (action === "conflict") {
       tell("Shortcut already assigned");
       return;

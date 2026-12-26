@@ -271,7 +271,7 @@ pub(crate) fn apply_in(tx: &Connection, change: Change) -> Result<Option<Workspa
  params![item.id.to_string(),d.name,d.name.to_lowercase(),d.description,d.icon,d.color,d.favorite,item.created,item.modified]).map_err(|_|STORAGE)?;
     if let Some(id) = duplicate {
         crate::capture::duplicate(tx, id, item.id)?;
-        tx.execute("INSERT INTO resource_lists(owner,body) SELECT ?,body FROM resource_lists WHERE owner=?",params![item.id.to_string(),id.to_string()]).map_err(|_|STORAGE)?;
+        copy_resources(tx, id, item.id)?;
         item = existing(item.id)?;
     }
     Ok(Some(item))
@@ -284,4 +284,13 @@ pub(crate) fn touch(db: &Connection, id: Uuid) -> Result<Workspace> {
     )
     .map_err(|_| STORAGE)?;
     existing(db, id)
+}
+
+pub(crate) fn copy_resources(tx: &Connection, id: Uuid, dest: Uuid) -> Result<()> {
+    tx.execute(
+        "INSERT INTO resource_lists(owner,body) SELECT ?,body FROM resource_lists WHERE owner=?",
+        params![dest.to_string(), id.to_string()],
+    )
+    .map_err(|_| STORAGE)?;
+    Ok(())
 }

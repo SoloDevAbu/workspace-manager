@@ -230,6 +230,7 @@ export function Capture({
 
 export function Saved({ item, finish }: { item: Workspace; finish: Finish }) {
   const [data, set] = useState<Layout>();
+  const [Editor, edit] = useState<typeof import("./editor/Editor").default>();
   const [remove, ask] = useState(false);
   const [error, fail] = useState(false);
   const key = item.layout!.id;
@@ -247,6 +248,25 @@ export function Saved({ item, finish }: { item: Workspace; finish: Finish }) {
           </strong>
           {(data.access === "Limited" || data.issues.length > 0) && (
             <p>Partial detection at capture</p>
+          )}
+          <button
+            type="button"
+            onClick={() =>
+              void import("./editor/Editor").then(
+                (m) => edit(() => m.default),
+                () => fail(true),
+              )
+            }
+          >
+            Edit layout
+          </button>
+          {Editor && (
+            <Editor
+              item={item}
+              layout={data}
+              close={() => edit(undefined)}
+              finish={finish}
+            />
           )}
           <Displays data={data} item={item} />
           {data.apps.map((a) => (

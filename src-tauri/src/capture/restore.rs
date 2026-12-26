@@ -13,7 +13,7 @@ type Paths = HashMap<Uuid, String>;
 pub struct Snapshot {
     pub owner: Uuid,
     key: Uuid,
-    layout: Layout,
+    pub(super) layout: Layout,
     paths: Paths,
     // Transient ownership of launches submitted before snapshot placement.
     pub requested: HashSet<String>,
@@ -127,13 +127,16 @@ fn windows_key(path: &str, file: Option<&str>) -> bool {
         && tail.to_ascii_lowercase().ends_with(".exe")
 }
 pub fn read(db: &Connection, key: Uuid) -> Result<Snapshot> {
+    read_for(db, key, Native.name())
+}
+pub(super) fn read_for(db: &Connection, key: Uuid, os: &str) -> Result<Snapshot> {
     let (body,private,apps,windows,owner):(String,String,usize,usize,String)=db.query_row(
  "SELECT body,locators,apps,windows,workspace FROM layouts JOIN snapshots USING(snapshot)
  WHERE snapshot=? AND version=1 AND length(CAST(body AS BLOB))<=16777216 AND length(CAST(locators AS BLOB))<=4194304",
  [key.to_string()],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).map_err(|_|INVALID_LAYOUT)?;
     let layout: Layout = serde_json::from_str(&body).map_err(|_| INVALID_LAYOUT)?;
     let paths = serde_json::from_str(&private).map_err(|_| INVALID_LAYOUT)?;
-    validate(&layout, Native.name(), &paths)?;
+    validate(&layout, os, &paths)?;
     if apps != layout.apps.len()
         || windows != layout.apps.iter().map(|a| a.windows.len()).sum::<usize>()
     {

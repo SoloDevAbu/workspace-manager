@@ -4,6 +4,7 @@ import {
   savePreferences,
   loadLayout,
   clearLayout,
+  editLayout,
   restoreLayout,
   beginCapture,
   saveCapture,
@@ -103,6 +104,27 @@ export async function smoke(
             owner,
           );
         if (!result.failed) await restoreLayout(first.layout.id);
+        if (owner && !result.failed) {
+          const w = layout.apps[0].windows[0];
+          if (!w.bounds || !w.display) return;
+          const { x, y, width, height } = w.bounds;
+          const edited = await editLayout(owner, first.layout.id, [
+            {
+              id: w.id,
+              display: w.display,
+              x: x + 32,
+              y,
+              width: width + 24,
+              height,
+            },
+          ]);
+          if (
+            !edited.layout ||
+            edited.layout.id === first.layout.id ||
+            edited.resources !== first.resources
+          )
+            return;
+        }
       }
     } else {
       let item = first;

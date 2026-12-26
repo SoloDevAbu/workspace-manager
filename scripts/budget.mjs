@@ -25,6 +25,24 @@ function entry(name) {
 const total = [...sizes.values()].reduce((a, b) => a + b, 0);
 const main = entry("index.html"),
   quick = entry("quick.html");
-console.log("Gzipped JS + CSS bytes", { main, quick, total });
-if (!main || !quick || main > 85000 || quick > 80000 || total > 94000)
+// Exclude only the dedicated editor entry and its stylesheet. Shared chunks
+// and the integration code are still charged to the original total limit.
+const deferred = manifest["src/editor/Editor.tsx"];
+const editor = [deferred.file, ...(deferred.css ?? [])].reduce(
+  (sum, f) => sum + sizes.get(f),
+  0,
+);
+const base = total - editor;
+console.log("Gzipped JS + CSS bytes", { main, quick, base, editor, total });
+if (
+  !main ||
+  !quick ||
+  !deferred.isDynamicEntry ||
+  !editor ||
+  main > 85000 ||
+  quick > 80000 ||
+  base > 94000 ||
+  editor > 9500 ||
+  total > 103500
+)
   throw Error("Check frontend bundle");

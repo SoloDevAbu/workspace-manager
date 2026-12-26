@@ -53,7 +53,7 @@ def wait_marker(name):
     raise SystemExit("::error::Fixture marker missing " + name)
 
 
-def restore_probe(fixture, launch, resources=False):
+def restore_probe(fixture, launch, resources=False, edited=False):
     result = run([*command, "--smoke"], capture_output=True, text=True,
                  env={**env, "WM_RESTORE_FIXTURE": fixture["WM_RESTORE_FIXTURE"]}, timeout=35)
     samples = [line.split()[1:] for line in result.stdout.splitlines()
@@ -66,11 +66,11 @@ def restore_probe(fixture, launch, resources=False):
         print("::error::Restore verification failed, counters", samples)
         raise SystemExit(1)
     (root / "check").touch()
-    stage = "resource" if resources else "relaunch" if launch else "move"
+    stage = "edited layout" if edited else "resource" if resources else "relaunch" if launch else "move"
     geometry = wait_marker("verified")
     if geometry != "yes":
         raise SystemExit(f"::error::Independent {stage} geometry failed ({geometry})")
-    if wait_marker("starts") != ("111" if resources else "11" if launch else "1"):
+    if wait_marker("starts") != ("1111" if edited else "111" if resources else "11" if launch else "1"):
         raise SystemExit(f"::error::Unexpected instance count after {stage}")
     print(f"::notice::Geometry verified independently, stage={stage}, "
           f"placement {samples[-2][-2]} us, restore {samples[-2][-1]} ms, repeat {samples[-1][-1]} ms")
@@ -147,6 +147,13 @@ if fixture:
             db.close()
             restore_probe(fixture, True, resources=True)
             print("::notice::Resource consent, single launch and captured placement verified")
+            # Only the next process may restore the edited target. The previous
+            # fixture still checks the original geometry after the save.
+            sleep(0.8)
+            for marker in ("check", "verified", "moved"):
+                (root / marker).unlink()
+            (root / "edited").touch()
+            restore_probe(fixture, True, resources=True, edited=True)
         finally:
             (root / "quit").touch()
             sleep(0.5)

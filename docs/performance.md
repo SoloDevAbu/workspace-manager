@@ -146,3 +146,26 @@ Linux Chromium with two Playwright workers, 20 repeated synthetic opens per size
 One Debian x64 debug Xvfb run with desktop access disabled measured 1.244 s through smoke exit, idle host 104.7 MiB, children 153.42 MiB and host CPU 0.3%. Phase 6 measured 101.5 MiB, 154.22 MiB and 0.0%. Separate samples and short runs cannot establish a leak or long-term tray cost.
 
 The first hosted debug runs before adding the longer idle interval measured Windows x64 cold 390.20 ms and warm median / max 30.68 / 38.13 ms, macOS ARM64 cold 645.37 ms and warm 40.44 / 148.93 ms. A macOS retry triggered by a failed installer artifact download measured cold 521.92 ms and warm 38.23 / 92.24 ms. The warm median reached the target on both platforms, with a Mac outlier above it. These samples begin at Rust dispatch and end at a frame callback. They exclude physical keyboard input and compositor latency. Windows handles held at 374 while child RSS rose from 363.04 to 372.19 MiB. Mac descriptors held at 8 and separate child data was unavailable. See the [longer idle procedure](testing.md#phase-7-desktop-access) for checking growth after the burst.
+
+## Phase 8 layout editor
+
+Production Vite build with the Phase 7 per-file gzip method. The remaining 434 bytes could not cover the editor. Its isolated entry adds about 6.4 kB of JavaScript and 2.34 kB of CSS without a graphics dependency. The manifest check counts only that dynamic entry and its CSS against the new allowance. The old total ceiling still applies to every other asset, including editor integration. A separate overall cap prevents unbounded deferred growth.
+
+| Asset set | Phase 7 bytes | Phase 8 bytes | CI ceiling |
+| --- | ---: | ---: | ---: |
+| Main startup | 83,929 | 84,033 | 85,000 |
+| Quick switcher | 77,623 | 77,691 | 80,000 |
+| Everything outside editor | 93,566 | 93,940 | 94,000 |
+| Deferred editor | 0 | 8,742 | 9,500 |
+| Total | 93,566 | 102,682 | 103,500 |
+
+Run `CHROMIUM_PATH=/usr/bin/chromium pnpm e2e editor.spec.ts -g benchmark` against current production assets. Linux x64 headless Chromium, one worker, one fresh page per size. Opening runs from click in loaded details through the first frame after fitted tiles appear. Loading the module directly on demand and deferring tile creation until fit replaced an earlier Suspense implementation measuring 417 / 448 / 566 / 767 ms on the same sizes. Each drag samples 40 pointer updates with a forced layout read. Frame intervals are animation callback timings. Heap is Chromium JS after forced collection before opening, while open and after discard.
+
+| Windows | Open ms | Move ms median / p95 / max | Frame ms median / p95 / max | Heap KiB before / open / closed |
+| ---: | ---: | ---: | ---: | ---: |
+| 10 | 98.9 | 1.0 / 2.2 / 2.4 | 16.7 / 16.8 / 16.8 | 2860 / 3675 / 3847 |
+| 50 | 146.0 | 1.2 / 2.2 / 2.7 | 16.7 / 16.7 / 16.7 | 2990 / 4020 / 4091 |
+| 100 | 108.4 | 1.6 / 2.7 / 4.6 | 16.7 / 16.7 / 16.8 | 3185 / 4433 / 4379 |
+| 500 | 323.0 | 2.1 / 5.1 / 7.8 | 16.7 / 33.4 / 49.9 | 4486 / 7511 / 6534 |
+
+The 500-window case drops frames. With two browser workers alongside native compilation its opening took 1666 ms and a frame reached 150 ms. CI guards median move cost below 16.67 ms and opening below 3 s to accommodate contention. The heap includes module caches and test code. These short samples cannot establish leak freedom or compositor FPS. A separate Linux debug Xvfb navigation smoke measured 1.936 s, 104.8 MiB host, 153.59 MiB child RSS and 1.3% host CPU with desktop access disabled. Check actual WebView interaction on both targets.

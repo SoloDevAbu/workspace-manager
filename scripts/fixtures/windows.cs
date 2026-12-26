@@ -17,6 +17,7 @@ class Fixture {
         first.Bounds = new Rectangle(80,90,360,240);
         first.Show();
         var original = first.Bounds;
+        if(File.Exists(PathTo("edited"))) { original.X += 32; original.Width += 24; }
         bool moved = false;
         Action change = delegate {
             second.Hide();
