@@ -63,7 +63,36 @@ for (const size of [100, 1000]) {
       );
       if (process.env.QUICK_SCREENSHOT && size === 100)
         await page.screenshot({ path: "docs/screenshots/quick.png" });
+      const wrap = await page.evaluate(async () => {
+        const start = performance.now();
+        document
+          .querySelector("input")!
+          .dispatchEvent(
+            new KeyboardEvent("keydown", { bubbles: true, key: "ArrowUp" }),
+          );
+        await Promise.resolve();
+        const active = document.querySelector("[aria-selected=true]")!;
+        const y = active.getBoundingClientRect().top;
+        return [
+          document.querySelectorAll('[role="option"]').length,
+          performance.now() - start,
+          y,
+        ];
+      });
+      console.log(size, "wrap mounted options, ms", wrap.slice(0, 2));
+      expect(wrap[0]).toBeLessThanOrEqual(25);
+      await expect(page.locator("[aria-selected=true]")).toBeInViewport();
       await input.press("ArrowDown");
+      await expect(page.locator("[aria-selected=true]")).toHaveId("w1");
+      await input.press("ArrowDown");
+      const list = page.getByRole("listbox");
+      await list.evaluate((el) => {
+        el.scrollTop = el.scrollHeight;
+      });
+      await expect(
+        page.locator('[aria-posinset="' + (size * 2 + 4) + '"]'),
+      ).toBeInViewport();
+      await expect(page.locator("[aria-selected=true]")).toHaveId("w0");
       await input.press("Enter");
       await expect(page).toHaveTitle("w0");
       await page.evaluate(() => window.dispatchEvent(new Event("reopen")));

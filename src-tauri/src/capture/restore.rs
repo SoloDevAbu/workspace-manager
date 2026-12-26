@@ -1,8 +1,8 @@
 //! A restore owns one immutable snapshot and one worker-local platform session.
 use super::*;
 use crate::platform::{
-    close, reached, Desktop, Display, Live, Operations, Scan, Window, BLOCKED, CANCELLED, TIMEOUT,
-    UNSUPPORTED,
+    close, reached, Desktop, Display, Live, Operations, Scan, Window, BLOCKED, CANCELLED, DENIED,
+    TIMEOUT, UNSUPPORTED,
 };
 use std::sync::Mutex;
 const INVALID_LAYOUT: &str = "Invalid or incompatible saved layout";
@@ -19,6 +19,13 @@ pub struct Snapshot {
     pub requested: HashSet<String>,
 }
 
+impl Snapshot {
+    // A manual route is conditional on the exact preview. Reject stale
+    // requests before any resource side effects, then check again at placement.
+    pub fn check_mapping(&self, mapping: &monitors::Overrides, now: &[Display]) -> Result<()> {
+        mapping.validate(self.key, self.layout.displays.len(), now)
+    }
+}
 fn valid_rect(b: Rect) -> bool {
     b.valid().is_some()
         && b.width <= 100000.
@@ -127,13 +134,22 @@ fn windows_key(path: &str, file: Option<&str>) -> bool {
         && tail.to_ascii_lowercase().ends_with(".exe")
 }
 pub fn read(db: &Connection, key: Uuid) -> Result<Snapshot> {
-    read_for(db, key, Native.name())
+    read_for(db, key, Native.name()).map(|(snapshot, _)| snapshot)
 }
-pub(super) fn read_for(db: &Connection, key: Uuid, os: &str) -> Result<Snapshot> {
-    let (body,private,apps,windows,owner):(String,String,usize,usize,String)=db.query_row(
- "SELECT body,locators,apps,windows,workspace FROM layouts JOIN snapshots USING(snapshot)
- WHERE snapshot=? AND version=1 AND length(CAST(body AS BLOB))<=16777216 AND length(CAST(locators AS BLOB))<=4194304",
- [key.to_string()],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).map_err(|_|INVALID_LAYOUT)?;
+pub(super) fn read_for(db: &Connection, key: Uuid, os: &str) -> Result<(Snapshot, String)> {
+    // The editor preserves this exact private JSON within its transaction.
+    // Ordinary restores discard the raw string immediately after validation.
+    let (body, private, apps, windows, owner): (String, String, usize, usize, String) = db
+        .query_row(
+            "SELECT body, locators, apps, windows, workspace
+             FROM layouts JOIN snapshots USING(snapshot)
+             WHERE snapshot=? AND version=1
+             AND length(CAST(body AS BLOB))<=16777216
+             AND length(CAST(locators AS BLOB))<=4194304",
+            [key.to_string()],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .map_err(|_| INVALID_LAYOUT)?;
     let layout: Layout = serde_json::from_str(&body).map_err(|_| INVALID_LAYOUT)?;
     let paths = serde_json::from_str(&private).map_err(|_| INVALID_LAYOUT)?;
     validate(&layout, os, &paths)?;
@@ -142,13 +158,16 @@ pub(super) fn read_for(db: &Connection, key: Uuid, os: &str) -> Result<Snapshot>
     {
         return Err(INVALID_LAYOUT);
     }
-    Ok(Snapshot {
-        owner: Uuid::parse_str(&owner).map_err(|_| INVALID_LAYOUT)?,
-        key,
-        layout,
-        paths,
-        requested: HashSet::new(),
-    })
+    Ok((
+        Snapshot {
+            owner: Uuid::parse_str(&owner).map_err(|_| INVALID_LAYOUT)?,
+            key,
+            layout,
+            paths,
+            requested: HashSet::new(),
+        },
+        private,
+    ))
 }
 
 #[derive(Default, Clone)]
@@ -404,7 +423,14 @@ fn run(
             let current = if missing {
                 Vec::new()
             } else {
-                desktop.windows(&pids).unwrap_or_default()
+                match desktop.windows(&pids) {
+                    Ok(w) => w,
+                    Err(DENIED) => {
+                        out.issue(name, DENIED);
+                        continue;
+                    }
+                    Err(_) => vec![],
+                }
             };
             if current.is_empty() {
                 desktop.refresh_inventory();
@@ -532,25 +558,31 @@ fn wait_for(
         if stop() {
             return Err(CANCELLED);
         }
-        std::thread::sleep(Duration::from_millis(150));
+        std::thread::sleep(Duration::from_millis(150).min(timeout.saturating_sub(start.elapsed())));
         if stop() {
             return Err(CANCELLED);
         }
+        if start.elapsed() >= timeout {
+            break;
+        }
         let pids = match desktop.running(key) {
             Ok(pids) => pids,
-            Err(crate::platform::DENIED) => return Err(crate::platform::DENIED),
+            Err(DENIED) => return Err(DENIED),
             Err(_) => continue,
         };
+        if stop() {
+            return Err(CANCELLED);
+        }
         if pids.is_empty() {
             continue;
         }
         if app_only {
             return Ok(vec![]);
         }
-        if let Ok(w) = desktop.windows(&pids) {
-            if !w.is_empty() {
-                return Ok(w);
-            }
+        match desktop.windows(&pids) {
+            Ok(w) if !w.is_empty() => return Ok(w),
+            Err(DENIED) => return Err(DENIED),
+            _ => {}
         }
     }
     Err(TIMEOUT)
@@ -723,11 +755,15 @@ mod tests {
         fn running(&self, key: &str) -> Result<Vec<u32>> {
             match key {
                 "org.existing" => Ok(vec![42]),
+                "org.revoked" => Ok(vec![43]),
                 "org.denied" => Err(crate::platform::DENIED),
                 _ => Ok(vec![]),
             }
         }
-        fn windows(&self, _: &[u32]) -> Result<Vec<Live>> {
+        fn windows(&self, pids: &[u32]) -> Result<Vec<Live>> {
+            if pids == [43] {
+                return Err(DENIED);
+            }
             Ok(vec![])
         }
         fn launch(&self, key: &str, _: Option<&str>, _: &dyn Fn() -> bool) -> Result<()> {
@@ -745,8 +781,62 @@ mod tests {
             panic!("unrelated window")
         }
     }
+    fn requested_resources_respect_revocation_and_cancellation() {
+        assert!(matches!(
+            wait_for(
+                &Fake,
+                "org.revoked",
+                false,
+                &|| false,
+                Duration::from_secs(2)
+            ),
+            Err(DENIED)
+        ));
+        // A requested resource owns its pending launch. A missing app must
+        // neither dispatch twice nor prompt for a second approval.
+        let mut requested = snapshot();
+        requested.layout.apps[0].identity = Some("org.revoked".into());
+        requested.layout.apps[0].windows = data(1).0;
+        requested.requested.insert("org.revoked".into());
+        requested.requested.insert("org.missing".into());
+        let calls = std::cell::Cell::new(0);
+        let partial = run(
+            requested,
+            Fake,
+            None,
+            None,
+            &|| {
+                calls.set(calls.get() + 1);
+                calls.get() > 2
+            },
+            None,
+            &|| Ok(vec![]),
+        )
+        .unwrap();
+        assert!(partial.confirm.is_none());
+        assert_eq!(partial.launched, 0);
+        assert!(partial.rows[0].contains(DENIED));
+        assert!(partial.rows[1].contains(CANCELLED));
+    }
     #[test]
     fn permissions_retry_and_cancellation() {
+        requested_resources_respect_revocation_and_cancellation();
+        let old = run(snapshot(), Fake, None, None, &|| false, None, &|| {
+            Ok(vec![])
+        })
+        .unwrap();
+        let stale = run(
+            snapshot(),
+            Fake,
+            old.confirm,
+            None,
+            &|| false,
+            None,
+            &|| Ok(vec![]),
+        )
+        .unwrap();
+        assert!(stale.confirm.is_some());
+        assert!(!stale.rows.iter().any(|r| r.contains(BLOCKED)));
         let s = snapshot();
         let k = s.key;
         let out = run(s, Fake, None, None, &|| false, None, &|| Ok(vec![])).unwrap();

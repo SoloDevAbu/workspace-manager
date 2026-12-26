@@ -118,3 +118,7 @@ export function validate(data: Draft, items: Workspace[], id?: string) {
   )
     return "Name already in use";
 }
+
+export function count(n: number, label: string) {
+  return n + " " + label + (n === 1 ? "" : "s");
+}

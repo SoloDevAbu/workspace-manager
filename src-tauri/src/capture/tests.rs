@@ -432,7 +432,58 @@ fn edit_preserves_private_fields_and_rejects_stale_or_invalid_patches() {
     drop(db);
     let db = initialize(&path).unwrap();
     for k in [updated.layout.unwrap().id, copy.layout.unwrap().id] {
-        let loaded = restore::read_for(&db, k, "Windows").unwrap().layout;
+        let (snapshot, _) = restore::read_for(&db, k, "Windows").unwrap();
+        let mut displays = fixture(0).displays;
+        let route = |revision_key| {
+            let preview =
+                monitors::details(load(&db, k).unwrap(), revision_key, displays.clone()).unwrap();
+            let raw = serde_json::to_value(preview).unwrap();
+            serde_json::from_value(
+                serde_json::json!({"revision":raw["mapping"]["revision"],"choices":[null,0]}),
+            )
+            .unwrap()
+        };
+        assert!(snapshot.check_mapping(&route(key), &displays).is_err());
+        let current = route(k);
+        snapshot.check_mapping(&current, &displays).unwrap();
+        let loaded = snapshot.layout;
+        displays.pop();
+        displays[0].work = Some(Rect {
+            x: 80.,
+            y: 20.,
+            width: 1280.,
+            height: 720.,
+        });
+        let edited = &loaded.apps[0].windows[0];
+        let adapted = || {
+            monitors::Plan::new(&loaded, k, &displays, None)
+                .unwrap()
+                .target(edited)
+                .unwrap()
+                .unwrap()
+        };
+        let expected = adapted();
+        // Both saved displays are occupied. The right-hand source receives
+        // the right 640-unit zone at x=720. Its offset scales by 640/1600.
+        assert_eq!(
+            expected,
+            Rect {
+                x: 745.,
+                y: 84.,
+                width: 328.,
+                height: 344.
+            }
+        );
+        for _ in 0..20 {
+            assert_eq!(adapted(), expected);
+        }
+        let restored = fixture(0).displays;
+        assert_eq!(
+            monitors::Plan::new(&loaded, k, &restored, None)
+                .unwrap()
+                .target(edited),
+            Ok(edited.bounds)
+        );
         let w = &loaded.apps[0].windows[0];
         assert_eq!(w.instance, windows[0].instance);
         assert_eq!(w.dpi, windows[0].dpi);

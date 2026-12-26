@@ -6,7 +6,7 @@ import {
   type Outcome,
   type Mapping,
 } from "./native";
-import { count } from "./RunningApps";
+import { count } from "./model";
 import type { Workspace } from "./model";
 
 export function Restore({

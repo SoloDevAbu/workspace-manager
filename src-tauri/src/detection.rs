@@ -378,6 +378,9 @@ pub async fn restore_layout(
         };
         let start = Instant::now();
         let stop = || flag.load(Ordering::Acquire) || Instant::now() >= deadline;
+        if stop() {
+            return Err(platform::CANCELLED);
+        }
         let items = resources::plan(&list);
         let mut manual = Outcome::default();
         let mut requested = HashSet::new();
@@ -397,6 +400,12 @@ pub async fn restore_layout(
             if let Some(previous) = consent.completed {
                 (manual, requested) = previous
             } else {
+                if let Some(choices) = &mapping {
+                    snapshot
+                        .as_ref()
+                        .ok_or("Layout changed")?
+                        .check_mapping(choices, &inventory(&window)?)?;
+                }
                 manual = resources::execute(&items, &stop, |r| {
                     if fixture.as_ref().is_some_and(|path| {
                         r.kind != resources::Kind::Application || path != &r.target
@@ -425,6 +434,12 @@ pub async fn restore_layout(
             }
             return Ok(manual);
         };
+        if stop() {
+            if manual.failed == 0 {
+                manual.issue("Restore", platform::CANCELLED);
+            }
+            return Ok(manual);
+        }
         layout.requested = requested.clone();
         let result = prepare(&window).and_then(|seed| {
             restore::execute(

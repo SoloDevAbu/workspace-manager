@@ -1,10 +1,10 @@
 import { test, expect, type Page } from "@playwright/test";
 import type { LayoutEdit } from "../src/native";
 
-async function open(page: Page, count = 6, theme = "Light") {
+async function open(page: Page, count = 6, theme = "Light", distinct = false) {
   await page.setViewportSize({ width: 1400, height: 820 });
   await page.addInitScript(
-    ({ count, theme }) => {
+    ({ count, theme, distinct }) => {
       const a = { x: -1440, y: -300, width: 1440, height: 1800 },
         b = { x: 0, y: 0, width: 2400, height: 1400 };
       const screens = [
@@ -52,7 +52,12 @@ async function open(page: Page, count = 6, theme = "Light") {
               id: "w" + i,
               state: i === 5 ? "Minimized" : "Normal",
               display: x < 0 ? "left" : "right",
-              bounds: { x, y, width, height },
+              bounds: {
+                x: distinct ? x + (i % 31) : x,
+                y: distinct ? y + Math.floor(i / 31) : y,
+                width,
+                height,
+              },
               instance: "s" + i,
             },
           ],
@@ -78,7 +83,12 @@ async function open(page: Page, count = 6, theme = "Light") {
           transformCallback: () => 1,
           invoke: async (
             cmd: string,
-            arg: { edits: LayoutEdit[]; name: string; key: string },
+            arg: {
+              edits: LayoutEdit[];
+              name: string;
+              key: string;
+              events: { onmessage: (id: string) => void };
+            },
           ) => {
             if (cmd === "health")
               return [
@@ -86,12 +96,20 @@ async function open(page: Page, count = 6, theme = "Light") {
                 false,
                 { prefs: { theme, sort: "Name", view: "Grid" }, items: [item] },
               ];
-            if (cmd === "access_connect")
+            if (cmd === "restore_layout") document.title = "unexpected restore";
+            if (cmd === "access_connect") {
+              window.addEventListener("shortcut", () =>
+                arg.events.onmessage("ws"),
+              );
+              window.addEventListener("quit-test", () =>
+                arg.events.onmessage("close-editor"),
+              );
               return {
                 config: { keys: {}, tray: true },
                 failed: [],
                 tray_available: true,
               };
+            }
             if (cmd === "load_layout")
               return {
                 apps,
@@ -118,7 +136,7 @@ async function open(page: Page, count = 6, theme = "Light") {
         },
       });
     },
-    { count, theme },
+    { count, theme, distinct },
   );
   await page.goto("/");
   await page
@@ -176,7 +194,9 @@ test("pointer and keyboard changes, undo, preview, reset and discard", async ({
   await page.mouse.down();
   await page.mouse.move(left.x + 35, left.y + 35, { steps: 10 });
   await expect(modal.locator(".guide.vertical")).toBeVisible();
+  await expect(modal.locator(".guide.vertical")).toBeInViewport();
   await page.mouse.up();
+  await expect(modal.locator(".guide.vertical")).not.toBeInViewport();
   await expect(x).toHaveValue("-1440");
   await expect(modal.getByRole("combobox")).toHaveValue("left");
   await modal
@@ -252,9 +272,40 @@ test("failed submission preserves draft for save as new", async ({ page }) => {
     await page.evaluate(() => Reflect.get(window, "saves")[1].edits[0].width),
   ).toBe(2400);
 });
+test("stacked layers stay selectable and desktop actions respect a dirty draft", async ({
+  page,
+}) => {
+  await (await open(page, 50)).click();
+  await ready(page);
+  const modal = editor(page);
+  await expect(modal.locator(".layers [data-id]")).toHaveCount(50);
+  await expect(modal.locator(".tile")).toHaveCount(7);
+  await modal.locator("[data-id=w12]").click();
+  await expect(modal.locator("[data-box=w12]")).toHaveClass(/chosen/);
+  await modal.locator(".board").press("ArrowRight");
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("shortcut"));
+    window.dispatchEvent(new Event("quit-test"));
+  });
+  await button(page, "Keep editing").click();
+  await expect(modal.getByLabel("X", { exact: true })).toHaveValue("61");
+  await expect(page).toHaveTitle("Workspace Manager");
+  await button(page, "Save").click();
+  await expect(modal).toHaveCount(0);
+  expect(
+    await page.evaluate(() =>
+      Reflect.get(window, "saves")[0].edits.map((e: LayoutEdit) => e.id),
+    ),
+  ).toEqual(["w12"]);
+});
 for (const count of [10, 50, 100, 500])
   test("Editor benchmark " + count, async ({ page }) => {
-    const entry = await open(page, count);
+    const entry = await open(
+      page,
+      count,
+      "Light",
+      !!process.env.EDITOR_DISTINCT,
+    );
     const cdp = await page.context().newCDPSession(page);
     async function heap() {
       await cdp.send("HeapProfiler.collectGarbage");
@@ -327,8 +378,14 @@ for (const count of [10, 50, 100, 500])
       return { move: profile(samples), frame: profile(frames) };
     }, origin);
     await page.mouse.up();
-    await button(page, "Cancel").click();
-    await button(page, "Discard changes").click();
+    await page
+      .locator(".studio header")
+      .getByRole("button", { name: "Cancel" })
+      .click();
+    await page
+      .locator(".studio .shade")
+      .getByRole("button", { name: "Discard changes" })
+      .click();
     await expect(editor(page)).toHaveCount(0);
     const closed = await heap();
     console.log(
@@ -344,4 +401,143 @@ for (const count of [10, 50, 100, 500])
     );
     expect(stats.move[0]).toBeLessThan(16.67);
     expect(elapsed).toBeLessThan(3000);
+  });
+
+if (process.env.EDITOR_SOAK)
+  test("repeated editor cleanup and gesture boundaries", async ({ page }) => {
+    test.setTimeout(180000);
+    const entry = await open(page, 100);
+    const cdp = await page.context().newCDPSession(page);
+    async function sample(cycle: number) {
+      await cdp.send("HeapProfiler.collectGarbage");
+      const { nodes, jsEventListeners } = await cdp.send(
+        "Memory.getDOMCounters",
+      );
+      const { usedSize } = await cdp.send("Runtime.getHeapUsage");
+      console.log(
+        "Closed",
+        cycle,
+        "KiB",
+        Math.round(usedSize / 1024),
+        "nodes",
+        nodes,
+        "listeners",
+        jsEventListeners,
+      );
+      return { nodes, jsEventListeners };
+    }
+    const rounds = Math.max(10, Math.min(100, Number(process.env.EDITOR_SOAK)));
+    const timings: number[] = [];
+    let warm;
+    for (let i = 1; i <= rounds; i++) {
+      await entry.evaluate((el) => (el as HTMLButtonElement).click());
+      await page.locator(".tile").first().waitFor();
+      timings.push(
+        await page.evaluate(async () => {
+          const root = document.querySelector(".studio")!;
+          const board = root.querySelector(".board")!;
+          const click = async (text: string) => {
+            const button = Array.from(root.querySelectorAll("button")).find(
+              (b) => b.textContent?.includes(text),
+            );
+            if (!button || button.disabled) throw Error(text);
+            button.click();
+            await Promise.resolve();
+          };
+          const start = performance.now();
+          await click("Select all editable");
+          await click("Grid");
+          await click("Apply");
+          for (const key of [
+            "ArrowDown",
+            "ArrowRight",
+            "ArrowLeft",
+            "ArrowUp",
+          ]) {
+            board.dispatchEvent(
+              new KeyboardEvent("keydown", { key, bubbles: true }),
+            );
+            await Promise.resolve();
+          }
+          await click("Undo");
+          await click("Redo");
+          await click("Fit");
+          board.getBoundingClientRect();
+          return performance.now() - start;
+        }),
+      );
+      await page
+        .locator(".studio header button", { hasText: "Cancel" })
+        .evaluate((el) => (el as HTMLButtonElement).click());
+      await page
+        .locator(".studio .danger")
+        .evaluate((el) => (el as HTMLButtonElement).click());
+      await page.locator(".studio").waitFor({ state: "detached" });
+      if (i === 5 || i === rounds)
+        await page.evaluate(
+          () =>
+            new Promise((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(resolve)),
+            ),
+        );
+      if (i === 5) warm = await sample(i);
+      else if (i === rounds) {
+        const last = await sample(i);
+        expect(last.nodes).toBeLessThan(warm!.nodes + 300);
+        expect(last.jsEventListeners).toBeLessThan(warm!.jsEventListeners + 20);
+      }
+    }
+    timings.sort((a, b) => a - b);
+    console.log(
+      "Preset and group edit batch ms median / max",
+      timings[Math.floor(rounds / 2)],
+      timings.at(-1),
+    );
+  });
+
+if (process.env.EDITOR_SOAK)
+  test("bounded undo history releases the redo branch", async ({ page }) => {
+    await (await open(page, 100)).click();
+    await ready(page);
+    const cdp = await page.context().newCDPSession(page);
+    async function heap() {
+      await cdp.send("HeapProfiler.collectGarbage");
+      return Math.round(
+        (await cdp.send("Runtime.getHeapUsage")).usedSize / 1024,
+      );
+    }
+    const sample = [await heap()];
+    const press = (key: string, count: number) =>
+      page.evaluate(
+        async ({ key, count }) => {
+          const board = document.querySelector(".board")!;
+          for (let i = 0; i < count; i++) {
+            board.dispatchEvent(
+              new KeyboardEvent("keydown", {
+                key,
+                ctrlKey: key === "z",
+                bubbles: true,
+              }),
+            );
+            await Promise.resolve();
+          }
+        },
+        { key, count },
+      );
+    for (let i = 0; i < 3; i++) {
+      await press("ArrowRight", 100);
+      sample.push(await heap());
+    }
+    console.log("History heap KiB at 0/100/200/300 edits", sample);
+    await press("z", 100);
+    await expect(button(page, "↶ Undo")).toBeDisabled();
+    await expect(editor(page).getByLabel("X", { exact: true })).toHaveValue(
+      "260",
+    );
+    await press("ArrowLeft", 1);
+    await expect(button(page, "↷ Redo")).toBeDisabled();
+    await button(page, "Reset").click();
+    await expect(editor(page).getByLabel("X", { exact: true })).toHaveValue(
+      "60",
+    );
   });

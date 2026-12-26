@@ -1,5 +1,5 @@
 import { Restore } from "./Restore";
-import { count } from "./RunningApps";
+import { count } from "./model";
 import { memo, type RefObject } from "react";
 import { Ellipsis, Star } from "lucide-react";
 import type { Workspace, Change, Preferences } from "./model";

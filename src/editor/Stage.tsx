@@ -1,12 +1,14 @@
 import {
   memo,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type PointerEvent,
 } from "react";
 import {
   area,
+  anchors,
   fit,
   transform,
   unproject,
@@ -32,7 +34,7 @@ function paint(node: HTMLElement, t: Tile, k: number) {
   node.style.width = r.width + "px";
   node.style.height = r.height + "px";
 }
-function offset(v: View) {
+function offset(v: { x: number; y: number }) {
   return "translate(" + v.x + "px," + v.y + "px)";
 }
 type Props = {
@@ -180,8 +182,14 @@ export function Stage({
           (node) => [node.dataset.box, node],
         ),
       );
-      const others = items.filter((t) => !ids.includes(t.id));
+      const chosen = new Set(ids);
+      const others = anchors(items.filter((t) => !chosen.has(t.id)));
       const edge = target.dataset.edge || "";
+      // Keep ordinary translation off the layout path. A smaller destination
+      // can still require resizing, even when dragging by the title.
+      const single = group.length === 1 && !edge;
+      const node = nodes.get(id)!;
+      if (single) node.style.willChange = "transform";
       let next = group;
       let moved = false;
       drag.current = {
@@ -202,20 +210,32 @@ export function Stage({
             edge,
             snap && !event.altKey ? 6 / k : 0,
           );
-          next = patch;
-          for (const b of next) paint(nodes.get(b.id)!, b, k);
-          for (const [guide, node, axis] of [
-            [guides.x, gx.current!, "left"],
-            [guides.y, gy.current!, "top"],
-          ] as const) {
-            node.hidden = guide == null;
-            if (guide != null)
-              node.style[axis] =
-                guide * k + (axis === "left" ? view.x : view.y) + "px";
+          if (
+            single &&
+            patch[0].width === t.width &&
+            patch[0].height === t.height
+          ) {
+            if (next[0].width !== t.width || next[0].height !== t.height)
+              paint(node, t, k);
+            node.style.transform = offset({
+              x: (patch[0].x - t.x) * k,
+              y: (patch[0].y - t.y) * k,
+            });
+          } else {
+            node.style.transform = "";
+            for (const b of patch) paint(nodes.get(b.id)!, b, k);
           }
+          next = patch;
+          // A guide spanning the board must not invalidate the backing
+          // scene every time an edge crosses the snapping threshold.
+          gx.current!.style.transform =
+            guides.x == null ? "" : offset({ x: guides.x * k + view.x, y: 0 });
+          gy.current!.style.transform =
+            guides.y == null ? "" : offset({ y: guides.y * k + view.y, x: 0 });
         },
         end: (cancel) => {
-          gx.current!.hidden = gy.current!.hidden = true;
+          gx.current!.style.transform = gy.current!.style.transform = "";
+          node.style.willChange = node.style.transform = "";
           for (const b of group) paint(nodes.get(b.id)!, b, k);
           if (!cancel && moved) commit(next);
           else if (!cancel) choose([id]);
@@ -230,7 +250,25 @@ export function Stage({
     drag.current = undefined;
     d.end(cancel);
   }
-  const ids = new Set(selected);
+  const ids = useMemo(() => new Set(selected), [selected]);
+  // Exact stacks can have hundreds of layers. Keep every selected window
+  // plus the backing surface revealed when the selection moves. Translucent
+  // locked tiles never obscure a lower window. The list retains every ID.
+  const visible = useMemo(() => {
+    const seen = new Set<string>();
+    return items
+      .slice()
+      .reverse()
+      .filter((t) => {
+        if (t.missing) return false;
+        if (ids.has(t.id)) return true;
+        const key = [t.x, t.y, t.width, t.height].join(",");
+        if (seen.has(key)) return false;
+        if (!t.lock) seen.add(key);
+        return true;
+      })
+      .reverse();
+  }, [items, ids]);
   return (
     <div className="surface">
       <div className="zoom">
@@ -307,21 +345,18 @@ export function Stage({
               </div>
             ))}
           {k > 0 &&
-            items.map(
-              (t) =>
-                !t.missing && (
-                  <Box
-                    key={t.id}
-                    t={t}
-                    k={k}
-                    selected={ids.has(t.id)}
-                    single={ids.size === 1}
-                  />
-                ),
-            )}
+            visible.map((t) => (
+              <Box
+                key={t.id}
+                t={t}
+                k={k}
+                selected={ids.has(t.id)}
+                single={ids.size === 1}
+              />
+            ))}
         </div>
-        <div hidden ref={gx} className="guide vertical" />
-        <div hidden ref={gy} className="guide horizontal" />
+        <div ref={gx} className="guide vertical" />
+        <div ref={gy} className="guide horizontal" />
         {!screens.length && <p>No saved displays</p>}
       </div>
     </div>

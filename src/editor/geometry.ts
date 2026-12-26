@@ -140,11 +140,30 @@ function stops(b: Rect, axis: "x" | "y") {
   const len = axis === "x" ? b.width : b.height;
   return [b[axis], b[axis] + len / 2, b[axis] + len];
 }
+// Immutable during one drag. Keep insertion order for equal-distance ties.
+export function anchors(others: Tile[]) {
+  const cache = new Map<string, { x: number[]; y: number[] }>();
+  return (dest: Screen) => {
+    let pair = cache.get(dest.id);
+    if (!pair) {
+      const targets = [
+        area(dest),
+        ...others.filter((t) => !t.missing && t.display === dest.id),
+      ];
+      const axis = (a: "x" | "y") => [
+        ...new Set(targets.flatMap((t) => stops(t, a))),
+      ];
+      pair = { x: axis("x"), y: axis("y") };
+      cache.set(dest.id, pair);
+    }
+    return pair;
+  };
+}
 function snap(
   r: Rect,
   axis: "x" | "y",
   edge: string,
-  targets: Rect[],
+  targets: number[],
   threshold: number,
 ) {
   const points = stops(r, axis);
@@ -159,17 +178,13 @@ function snap(
   let delta = Infinity,
     guide: number | undefined;
   if (threshold)
-    for (const t of targets)
-      for (const x of stops(t, axis))
-        for (const p of moving) {
-          if (
-            Math.abs(p - x) < Math.abs(delta) &&
-            Math.abs(p - x) <= threshold
-          ) {
-            delta = x - p;
-            guide = x;
-          }
+    for (const x of targets)
+      for (const p of moving) {
+        if (Math.abs(p - x) < Math.abs(delta) && Math.abs(p - x) <= threshold) {
+          delta = x - p;
+          guide = x;
         }
+      }
   return { delta: guide === undefined ? 0 : delta, guide };
 }
 function translate(t: Tile, dx: number, dy: number, edge: string): Tile {
@@ -195,7 +210,7 @@ function translate(t: Tile, dx: number, dy: number, edge: string): Tile {
 export function transform(
   selected: Tile[],
   screens: Screen[],
-  others: Tile[],
+  others: Tile[] | ReturnType<typeof anchors>,
   dx: number,
   dy: number,
   edge = "",
@@ -213,13 +228,10 @@ export function transform(
         });
   const dest = target(lead);
   if (threshold) {
-    const targets = [
-      area(dest),
-      ...others.filter((t) => !t.missing && t.display === dest.id),
-    ];
+    const targets = (Array.isArray(others) ? anchors(others) : others)(dest);
     const r = translate(lead, dx, dy, edge);
-    const x = snap(r, "x", edge, targets, threshold),
-      y = snap(r, "y", edge, targets, threshold);
+    const x = snap(r, "x", edge, targets.x, threshold),
+      y = snap(r, "y", edge, targets.y, threshold);
     dx += x.delta;
     dy += y.delta;
     guides.x = x.guide;

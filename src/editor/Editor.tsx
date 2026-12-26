@@ -1,4 +1,5 @@
 import {
+  memo,
   useState,
   useMemo,
   useLayoutEffect,
@@ -25,6 +26,31 @@ import {
 } from "./geometry";
 import { Stage } from "./Stage";
 import "./editor.css";
+
+const Layer = memo(function Layer({
+  t,
+  pressed,
+  display,
+}: {
+  t: Tile;
+  pressed: boolean;
+  display: number;
+}) {
+  return (
+    <button
+      className={"hue" + t.color}
+      aria-pressed={pressed}
+      title={t.label}
+      data-id={t.id}
+    >
+      <i>{t.letter}</i>
+      <span>
+        {t.label}
+        <small>{t.lock || "Display " + display}</small>
+      </span>
+    </button>
+  );
+});
 
 function merge(before: Tile[], patch: Tile[]) {
   const map = new Map(patch.map((t) => [t.id, t]));
@@ -259,33 +285,27 @@ export default function Editor({ layout, item, finish, close }: Props) {
           <h3>
             Windows <small>{current.length}</small>
           </h3>
-          <div>
-            {current.map((t) => (
-              <button
+          <div
+            onClick={(e) => {
+              const id = (e.target as HTMLElement).closest("button")?.dataset
+                .id;
+              if (id)
+                choose(
+                  e.shiftKey || e.metaKey || e.ctrlKey
+                    ? all.has(id)
+                      ? ids.filter((x) => x !== id)
+                      : [...ids, id]
+                    : [id],
+                );
+            }}
+          >
+            {current.map((t, i) => (
+              <Layer
                 key={t.id}
-                className={"hue" + t.color}
-                aria-pressed={all.has(t.id)}
-                title={t.label}
-                onClick={(e) =>
-                  choose(
-                    e.shiftKey || e.metaKey || e.ctrlKey
-                      ? all.has(t.id)
-                        ? ids.filter((x) => x !== t.id)
-                        : [...ids, t.id]
-                      : [t.id],
-                  )
-                }
-              >
-                <i>{t.letter}</i>
-                <span>
-                  {t.label}
-                  <small>
-                    {t.lock ||
-                      "Display " +
-                        (screens.findIndex((s) => s.id === t.display) + 1)}
-                  </small>
-                </span>
-              </button>
+                t={original[i]}
+                pressed={all.has(t.id)}
+                display={screens.findIndex((s) => s.id === t.display) + 1}
+              />
             ))}
             {!current.length && <p>Only applications were saved.</p>}
           </div>

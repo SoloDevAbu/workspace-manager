@@ -169,3 +169,7 @@ Run `CHROMIUM_PATH=/usr/bin/chromium pnpm e2e editor.spec.ts -g benchmark` again
 | 500 | 323.0 | 2.1 / 5.1 / 7.8 | 16.7 / 33.4 / 49.9 | 4486 / 7511 / 6534 |
 
 The 500-window case drops frames. With two browser workers alongside native compilation its opening took 1666 ms and a frame reached 150 ms. CI guards median move cost below 16.67 ms and opening below 3 s to accommodate contention. The heap includes module caches and test code. These short samples cannot establish leak freedom or compositor FPS. A separate Linux debug Xvfb navigation smoke measured 1.936 s, 104.8 MiB host, 153.59 MiB child RSS and 1.3% host CPU with desktop access disabled. Check actual WebView interaction on both targets.
+
+## Phase 8.1 audit
+
+See the [audit measurements](audit-8.1.md) for the repeated Phase 8 comparison, the separate distinct-rectangle case, heap and lifecycle measurements and all five unchanged asset ceilings. The [diagnostic commands](testing.md#phase-81-diagnostics) use the current production build.

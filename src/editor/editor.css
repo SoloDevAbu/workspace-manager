@@ -99,6 +99,10 @@
   overflow: auto;
   padding: 3px;
 }
+.studio .layers > div button {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 32px;
+}
 .studio .layers button {
   width: 100%;
   justify-content: start;
@@ -255,6 +259,7 @@
   min-width: 42px;
 }
 .board {
+  contain: strict;
   position: absolute;
   inset: 0;
   overflow: hidden;
@@ -277,6 +282,7 @@
   position: absolute;
 }
 .scene {
+  will-change: transform;
   left: 0;
   top: 0;
   width: 0;
@@ -412,17 +418,19 @@
   cursor: nesw-resize;
 }
 .guide {
+  will-change: transform;
+  top: 0;
+  left: 0;
+  transform: translate(-4px, -4px);
   pointer-events: none;
   background: #e54490;
   z-index: 4;
 }
 .guide.vertical {
-  top: 0;
   bottom: 0;
   width: 1px;
 }
 .guide.horizontal {
-  left: 0;
   right: 0;
   height: 1px;
 }

@@ -15,7 +15,7 @@ import {
   type Report,
   type Rect,
 } from "./detection";
-import "./running.css";
+import { count } from "./model";
 
 export type PickRows = {
   chosen: Set<object>;
@@ -56,9 +56,6 @@ export function rect(value: Rect | null) {
   return value
     ? `${value.width} × ${value.height} at (${value.x}, ${value.y})`
     : "Bounds unavailable";
-}
-export function count(n: number, label: string) {
-  return n + " " + label + (n === 1 ? "" : "s");
 }
 export function AppRow({
   app,
