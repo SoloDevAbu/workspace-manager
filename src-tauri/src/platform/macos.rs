@@ -607,7 +607,25 @@ impl Operations for Desktop {
             writable("AXSize")?;
         }
         if minimize || now.state == Some(State::Minimized) {
+            // AppKit may not return until a Dock transition completes. Only
+            // this selected proxy gets a longer bound. Never replay a write.
+            if unsafe { AXUIElementSetMessagingTimeout(proxy, 1.0) } != 0 {
+                return Err(CHANGED);
+            }
             write("AXMinimized", &CFBoolean::from(minimize).as_CFType())?;
+            for _ in 0..20 {
+                std::thread::sleep(Duration::from_millis(45));
+                let observed = current()?;
+                if reached(&observed, bounds, state) {
+                    return Ok(());
+                }
+                if !minimize && observed.state == Some(State::Normal) {
+                    break;
+                }
+            }
+            if minimize || current()?.state != Some(State::Normal) {
+                return Err(FAILED);
+            }
         }
         if let Some(b) = bounds.filter(|_| !minimize) {
             let p = CGPoint::new(b.x, b.y);

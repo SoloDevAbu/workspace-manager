@@ -475,6 +475,13 @@ impl Session {
             return Err(CHANGED);
         }
         let mut out = Outcome::default();
+        let member = &self.members.records[0];
+        let lives = c.live(&member.key)?;
+        let matched = c.find(member, &lives)?;
+        println!(
+            "SWITCH_STAGE eligible {}",
+            u8::from(c.desktop.eligible(matched))
+        );
         let changes = Self::minimize(
             &self.members,
             &c,
@@ -483,6 +490,7 @@ impl Session {
             &mut out,
         );
         if changes.len() != 1 || out.failed != 0 {
+            println!("SWITCH_STAGE minimize {} {}", changes.len(), out.failed);
             return Err(CHANGED);
         }
         let mut trial = Session {
@@ -490,8 +498,10 @@ impl Session {
             topology: c.topology(),
             ..Session::default()
         };
+        println!("SWITCH_STAGE minimized");
         let result = trial.undo(c)?;
         if result.restored != 1 || result.failed != 0 {
+            println!("SWITCH_STAGE reverse {} {}", result.restored, result.failed);
             return Err(CHANGED);
         }
         Ok(())

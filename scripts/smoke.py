@@ -1,6 +1,6 @@
 """Run a debug binary with embedded assets, then sample its idle host process."""
 from pathlib import Path
-from subprocess import PIPE, run
+from subprocess import PIPE, run, TimeoutExpired
 from tempfile import TemporaryDirectory
 import sqlite3
 import json
@@ -54,8 +54,17 @@ def wait_marker(name):
 
 
 def restore_probe(fixture, launch, resources=False, edited=False):
-    result = run([*command, "--smoke"], capture_output=True, text=True,
-                 env={**env, **({} if launch else {"WM_SWITCH_TEST": "1"}), "WM_RESTORE_FIXTURE": fixture["WM_RESTORE_FIXTURE"]}, timeout=35)
+    probe_env = {**env, "WM_RESTORE_FIXTURE": fixture["WM_RESTORE_FIXTURE"]}
+    if not launch:
+        probe_env["WM_SWITCH_TEST"] = "1"
+    try:
+        result = run([*command, "--smoke"], capture_output=True, text=True, env=probe_env, timeout=35)
+    except TimeoutExpired as error:
+        # Only fixed stages and numeric counts from the isolated fixture.
+        stages = [line for line in (error.stdout or b"").decode(errors="ignore").splitlines()
+                  if line.startswith("SWITCH_STAGE ")]
+        print("::error::Fixture timeout", stages)
+        raise SystemExit(1) from None
     samples = [line.split()[1:] for line in result.stdout.splitlines()
                if line.startswith("RESTORE_RESULT ")]
     if not launch:

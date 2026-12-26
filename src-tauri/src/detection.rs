@@ -425,12 +425,18 @@ pub async fn restore_layout(
             let desktop = Desktop::start(prepare(&window)?)?;
             *CONSENT.lock().map_err(|_| "Restore interrupted")? = None;
             restore::discard_approval()?;
-            return session.undo(Context {
+            let reversed = session.undo(Context {
                 desktop: &desktop,
                 inventory: &inventory_now,
                 stop: &stop,
                 fixture: fixture.as_deref(),
             });
+            if super::smoke_mode() {
+                if let Ok(v) = &reversed {
+                    println!("SWITCH_STAGE undo {} {}", v.restored, v.failed)
+                }
+            }
+            return reversed;
         }
         let id = owner.ok_or("Workspace unavailable")?;
         let policy = prefs.policy(id);
@@ -589,6 +595,14 @@ pub async fn restore_layout(
                 fixture: fixture.as_deref(),
             });
             session.finish(id, &prefs, context, allow, opened, opaque, out);
+            if super::smoke_mode() {
+                println!(
+                    "SWITCH_STAGE applied {} {} {}",
+                    out.restored,
+                    out.failed,
+                    u8::from(out.session.undo)
+                )
+            }
             #[cfg(debug_assertions)]
             if super::smoke_mode()
                 && std::env::var_os("WM_SWITCH_TEST").is_some()

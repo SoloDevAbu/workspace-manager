@@ -14,6 +14,8 @@ let windows = [60, 440].map { x in
              styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
 }
 let first = windows[0]
+// Advertise the complete standard-window state surface to Accessibility.
+first.collectionBehavior = [.fullScreenPrimary]
 first.isRestorable = false
 first.title = "Detection fixture"
 first.orderFrontRegardless()
