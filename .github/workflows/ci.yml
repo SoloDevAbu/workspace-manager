@@ -21,10 +21,12 @@ jobs:
     outputs:
       tree: ${{ steps.plan.outputs.tree }}
       needed: ${{ steps.plan.outputs.needed }}
+      soak: ${{ steps.plan.outputs.soak }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
       - id: plan
         name: Reuse only a successful PR run for this exact tree
         env:
@@ -32,6 +34,11 @@ jobs:
         run: |
           tree=$(git rev-parse 'HEAD^{tree}')
           echo "tree=$tree" >> "$GITHUB_OUTPUT"
+          # Keep the 21-open smoke on every build. Add a longer idle measurement
+          # when the merged tree changes desktop activation or its test harness.
+          if ! git diff --quiet HEAD^ HEAD -- src-tauri/src/access.rs src-tauri/src/activation.rs src/quick.tsx scripts/resources.py; then
+            echo "soak=120" >> "$GITHUB_OUTPUT"
+          fi
           needed=true
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=validated-$tree" --jq '.artifacts[] | select(.expired == false) | .workflow_run.id' || true)
@@ -123,6 +130,8 @@ jobs:
           cargo test --locked --features tauri/custom-protocol
           cargo build --locked --features tauri/custom-protocol
       - run: python scripts/smoke.py
+        env:
+          WM_TRAY_SOAK_SECONDS: ${{ needs.web.outputs.soak }}
       - name: Bundle the tested debug binary with the locked CLI version
         run: |
           version=$(node -p "require('./package.json').devDependencies['@tauri-apps/cli']")

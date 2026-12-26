@@ -2,6 +2,7 @@ use std::{
     sync::{mpsc, Mutex},
     time::Duration,
 };
+use tauri::Manager;
 use workspace_manager::platform::{Native, Platform, Report, Result};
 use workspace_manager::{capture::monitors, platform::Display};
 
@@ -164,6 +165,7 @@ pub async fn save_capture(
     selection: Vec<Selection>,
     target: Target,
 ) -> Result<Workspace> {
+    let app = window.app_handle().clone();
     super::with_db(window, move |db| {
         let mut slot = PREVIEW.try_lock().map_err(|_| "Capture busy")?;
         let start = std::time::Instant::now();
@@ -175,6 +177,7 @@ pub async fn save_capture(
         if super::smoke_mode() {
             println!("AUDIT_SAVE {}", start.elapsed().as_micros())
         }
+        super::access::changed(&app, db, Some(&item), None);
         Ok(item)
     })
     .await
@@ -190,7 +193,13 @@ pub async fn load_layout(window: tauri::WebviewWindow, key: Uuid) -> Result<moni
 }
 #[tauri::command]
 pub async fn clear_layout(window: tauri::WebviewWindow, id: Uuid, key: Uuid) -> Result<Workspace> {
-    super::with_db(window, move |db| capture::clear(db, id, key)).await
+    let app = window.app_handle().clone();
+    super::with_db(window, move |db| {
+        let item = capture::clear(db, id, key)?;
+        super::access::changed(&app, db, Some(&item), None);
+        Ok(item)
+    })
+    .await
 }
 
 fn prepare(window: &tauri::WebviewWindow) -> Result<workspace_manager::platform::Scan> {
@@ -202,7 +211,7 @@ fn inventory(_window: &tauri::WebviewWindow) -> Result<Vec<Display>> {
     #[cfg(not(target_os = "macos"))]
     Native.screens()
 }
-fn on_main<T: Send + 'static>(
+pub(super) fn on_main<T: Send + 'static>(
     window: &tauri::WebviewWindow,
     task: impl FnOnce() -> Result<T> + Send + 'static,
 ) -> Result<T> {
@@ -343,27 +352,21 @@ pub async fn restore_layout(
     let guard = Guard;
     let deadline = Instant::now() + Duration::from_secs(45);
     let (mut snapshot, list) = super::with_db(window.clone(), move |db| {
+        let snapshot = key.map(|k| restore::read(db, k)).transpose()?;
         let list = if let Some(id) = workspace {
-            if let Some(k) = key {
-                let owner: String = db
-                    .query_row(
-                        "SELECT workspace FROM snapshots WHERE snapshot=?",
-                        [k.to_string()],
-                        |r| r.get(0),
-                    )
-                    .map_err(|_| "Layout unavailable")?;
-                if owner != id.to_string() {
-                    return Err("Layout changed");
-                }
+            if snapshot.as_ref().is_some_and(|s| s.owner != id) {
+                return Err("Layout changed");
             }
             resources::read(db, id)?
         } else {
             vec![]
         };
-        Ok((key.map(|k| restore::read(db, k)).transpose()?, list))
+        Ok((snapshot, list))
     })
     .await?;
-    tauri::async_runtime::spawn_blocking(move || {
+    let owner = workspace.or_else(|| snapshot.as_ref().map(|s| s.owner));
+    let owner_window = window.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
         let _guard = guard;
         let _scan = ACTIVE
             .try_lock()
@@ -438,6 +441,7 @@ pub async fn restore_layout(
             match result {
                 Ok(mut out) => {
                     out.rows.splice(0..0, manual.rows.iter().cloned());
+                    out.activated |= manual.activated;
                     out.failed += manual.failed;
                     out.launched += manual.launched;
                     if let Some(token) = out.confirm {
@@ -469,5 +473,29 @@ pub async fn restore_layout(
         result
     })
     .await
-    .map_err(|_| "Restore interrupted")?
+    .map_err(|_| "Restore interrupted")??;
+    if !super::smoke_mode() && result.confirm.is_some() {
+        super::access::show(owner_window.app_handle())
+    }
+    if !super::smoke_mode()
+        && !result.review
+        && (result.activated || result.restored > 0 || result.launched > 0)
+    {
+        if let Some(id) = owner {
+            let app = owner_window.app_handle().clone();
+            let _ = super::with_db(owner_window, move |db| {
+                super::access::used(&app, db, id);
+                Ok(())
+            })
+            .await;
+        }
+    }
+    Ok(result)
+}
+pub fn shutdown() {
+    if let Ok(state) = RUNS.lock() {
+        if let Some((_, flag)) = &state.active {
+            flag.store(true, Ordering::Release)
+        }
+    }
 }

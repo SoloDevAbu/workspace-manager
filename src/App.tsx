@@ -1,4 +1,3 @@
-import { Capture } from "./Capture";
 import { RunningApps } from "./RunningApps";
 import { WorkspaceCard } from "./WorkspaceCard";
 import { useCallback, useEffect, useMemo, useState, useRef } from "react";
@@ -27,7 +26,17 @@ import {
   type Workspace,
 } from "./model";
 import { health, savePreferences, changeWorkspace, smoke } from "./native";
-import { WorkspaceDialog, type Modal } from "./WorkspaceDialog";
+import type { Modal } from "./WorkspaceDialog";
+import { Restore } from "./Restore";
+import { lazy, Suspense, useEffectEvent } from "react";
+import { connect, quickAction, type Access } from "./native";
+const Capture = lazy(async () => ({
+  default: (await import("./Capture")).Capture,
+}));
+const Controls = lazy(() => import("./Controls"));
+const WorkspaceDialog = lazy(async () => ({
+  default: (await import("./WorkspaceDialog")).WorkspaceDialog,
+}));
 
 type State = Awaited<ReturnType<typeof health>>;
 export function App() {
@@ -35,7 +44,10 @@ export function App() {
   const [failed, fail] = useState(false);
   function start() {
     health()
-      .then((data) => {
+      .then(async (data) => {
+        // Preview must remain editable if the local server goes offline.
+        if (data.status === "Browser preview")
+          await import("./WorkspaceDialog");
         document.documentElement.dataset.theme = data.prefs.theme;
         set(data);
       })
@@ -72,6 +84,7 @@ const labels = {
   Modified: "Last modified",
 };
 function Shell({ initial }: { initial: State }) {
+  const [access, setAccess] = useState<Access>();
   const [items, setItems] = useState(initial.items);
   const [prefs, setPrefs] = useState(initial.prefs);
   const [page, go] = useState("All Workspaces");
@@ -96,7 +109,7 @@ function Shell({ initial }: { initial: State }) {
     [items, query, favorites, prefs.sort],
   );
   useEffect(() => {
-    if (initial.smoke) void smoke(initial);
+    if (initial.smoke && !initial.probe) void smoke(initial);
   }, [initial]);
   useEffect(() => {
     if (!notice) return;
@@ -145,6 +158,17 @@ function Shell({ initial }: { initial: State }) {
       try {
         const item = await changeWorkspace(action);
         setItems((current) => update(current, action, item));
+        if (action.kind === "delete")
+          setAccess((old) => {
+            if (!old) return old;
+            const keys = { ...old.config.keys };
+            delete keys[action.id];
+            return {
+              ...old,
+              failed: old.failed.filter((a) => a !== action.id),
+              config: { ...old.config, keys },
+            };
+          });
         open(undefined);
         if (
           action.kind === "create" ||
@@ -211,6 +235,51 @@ function Shell({ initial }: { initial: State }) {
   const supported = ["Ready · Windows", "Ready · macOS"].includes(
     initial.status,
   );
+
+  const [active, activate] = useState<Workspace>();
+  const handle = useEffectEvent((action: string) => {
+    if (action === "conflict") {
+      tell("Shortcut already assigned");
+      return;
+    }
+    if (
+      busy ||
+      modal ||
+      active ||
+      target !== undefined ||
+      document.querySelector("dialog[open]")
+    ) {
+      tell("Finish the current action first");
+      return;
+    }
+    popup(undefined);
+    if (action === "settings" || action === "running")
+      navigate(action === "settings" ? "Settings" : "Running Apps");
+    else if (action === "capture") capture(null);
+    else if (action === "create") {
+      navigate("All Workspaces");
+      dialog({ mode: "Create" });
+    } else {
+      const item = items.find((w) => w.id === action.replace(/^edit:/, ""));
+      if (item && action.startsWith("edit:")) dialog({ mode: "Edit", item });
+      else if (item && (item.resources || item.layout)) activate(item);
+      else
+        tell(
+          action === "unavailable"
+            ? "Switcher unavailable"
+            : "Workspace unavailable or empty",
+        );
+    }
+  });
+  useEffect(() => {
+    if (supported && (!initial.smoke || initial.probe))
+      void connect((a) => handle(a))
+        .then((access) => {
+          setAccess(access);
+          if (initial.probe) void smoke(initial);
+        })
+        .catch(() => tell("Desktop shortcuts unavailable"));
+  }, [supported, initial]);
   const action = supported && (
     <button disabled={busy} onClick={() => capture(null)}>
       Capture current desktop
@@ -279,6 +348,15 @@ function Shell({ initial }: { initial: State }) {
           Workspace Manager
         </header>
         <nav aria-label="Main">
+          {access && (
+            <button
+              title={access.config.keys.switch}
+              onClick={() => void quickAction("switch")}
+            >
+              <Search />
+              Quick switcher
+            </button>
+          )}
           {(
             [
               ["All Workspaces", LayoutGrid],
@@ -337,6 +415,15 @@ function Shell({ initial }: { initial: State }) {
                 {toggle}
                 <h2>Default sorting</h2>
                 {sort}
+                {access && (
+                  <Suspense>
+                    <Controls
+                      access={access}
+                      items={items}
+                      update={setAccess}
+                    />
+                  </Suspense>
+                )}
               </section>
             ) : (
               <>
@@ -446,17 +533,26 @@ function Shell({ initial }: { initial: State }) {
           ))}
         </div>
       )}
-      {target !== undefined && <Capture item={target} finish={finish} />}
+      {target !== undefined && (
+        <Suspense fallback={<p role="status">Loading…</p>}>
+          <Capture item={target} finish={finish} />
+        </Suspense>
+      )}
+      {active && (
+        <Restore item={active} automatic={() => activate(undefined)} />
+      )}
       {modal && (
-        <WorkspaceDialog
-          modal={modal}
-          finish={finish}
-          items={items}
-          submit={change}
-          close={() => dialog()}
-          busy={busy}
-          error={error}
-        />
+        <Suspense fallback={<p role="status">Loading…</p>}>
+          <WorkspaceDialog
+            modal={modal}
+            finish={finish}
+            items={items}
+            submit={change}
+            close={() => dialog()}
+            busy={busy}
+            error={error}
+          />
+        </Suspense>
       )}
       {notice && (
         <div className="toast" aria-live="polite">

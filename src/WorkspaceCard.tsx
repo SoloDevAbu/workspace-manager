@@ -3,7 +3,8 @@ import { count } from "./RunningApps";
 import { memo, type RefObject } from "react";
 import { Ellipsis, Star } from "lucide-react";
 import type { Workspace, Change, Preferences } from "./model";
-import { Badge, type Modal } from "./WorkspaceDialog";
+import { Badge } from "./Badge";
+import type { Modal } from "./WorkspaceDialog";
 
 const date = new Intl.DateTimeFormat(undefined, {
   month: "short",

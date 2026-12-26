@@ -547,6 +547,7 @@ footer {
     font-size: 11px;
   }
   nav {
+    flex-wrap: wrap;
     grid-area: 2/1/3/-1;
     margin-top: 14px;
     flex-direction: row;
@@ -644,4 +645,20 @@ dialog.restore {
 }
 .resources footer {
   margin-top: 18px;
+}
+.keys {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 12px 0;
+}
+.keys select {
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 7px;
+}
+button[hidden] {
+  display: none;
 }

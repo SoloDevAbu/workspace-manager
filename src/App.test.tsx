@@ -2,7 +2,15 @@ import { afterEach, expect, test, vi } from "vitest";
 import { cleanup, render, screen, fireEvent } from "@testing-library/react";
 import { App } from "./App";
 import { health } from "./native";
-vi.mock("./native", () => ({ health: vi.fn(), savePreferences: vi.fn() }));
+vi.mock("./native", () => ({
+  health: vi.fn(),
+  connect: async () => ({
+    config: { keys: {}, tray: false },
+    failed: [],
+    tray_available: true,
+  }),
+  savePreferences: vi.fn(),
+}));
 afterEach(cleanup);
 test("reports native readiness and navigates", async () => {
   vi.mocked(health).mockResolvedValueOnce({
@@ -10,6 +18,7 @@ test("reports native readiness and navigates", async () => {
     items: [],
     prefs: { theme: "System", sort: "Name", view: "Grid" },
     smoke: false,
+    probe: false,
   });
   render(<App />);
   await screen.findByText("Ready · Windows");
@@ -31,6 +40,7 @@ test("keeps last saved theme and reports rejected writes", async () => {
     items: [],
     prefs: { theme: "Light", sort: "Modified", view: "List" },
     smoke: false,
+    probe: false,
   });
   vi.mocked(api.savePreferences).mockRejectedValueOnce(new Error("sensitive"));
   render(<App />);

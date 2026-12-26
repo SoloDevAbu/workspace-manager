@@ -62,3 +62,13 @@ For example, add a Visual Studio Code project directory, a terminal at the same 
 Documents support TXT, MD, LOG, CSV and JSON through a text editor or VS Code. Projects require the system-wide VS Code installation. Terminal requires Microsoft Windows Terminal or macOS Terminal. See [platform limits](docs/architecture.md#resource-launch-sequence). Local SQLite stores paths, labels and URLs unencrypted. Avoid including secrets in URLs.
 
 ![Launch sequence using synthetic targets](docs/screenshots/resources.png)
+
+## Quick switching
+
+Keep the desktop app running and press **Ctrl+Alt+Space** (Control+Option+Space on Mac). Search by name, use ↑ and ↓, then Enter to restore. Escape or clicking away dismisses the switcher. Type `edit` and a workspace name to change it. Search for Create, Capture, Running Apps or Settings to run a command. A workspace needs a layout or resources for restoration.
+
+![Switcher showing synthetic workspaces](docs/screenshots/quick.png)
+
+**Ctrl+Alt+C** opens the capture preview. **Ctrl+Alt+W** shows or hides the main window. In Settings, select an action or workspace, click Record and press a combination with at least two modifiers and a physical letter, digit or Space. Remove clears one assignment. Reset shortcuts restores the three defaults and clears workspace bindings. If a combination is reserved or used by another app, choose another.
+
+Enable **Keep running** in Settings to close to the Windows tray or Mac menu bar. Use its menu for favorites, recent workspaces, commands and Quit. Opening a second copy shows the original window. Every restore uses the same progress, cancellation and launch review dialogs. Browser preview has no system shortcuts, tray or native switching.

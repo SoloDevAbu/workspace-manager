@@ -1,3 +1,4 @@
+pub mod activation;
 pub mod capture;
 pub mod database;
 pub mod platform;

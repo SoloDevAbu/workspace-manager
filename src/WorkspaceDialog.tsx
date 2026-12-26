@@ -3,16 +3,7 @@ import { Restore } from "./Restore";
 import { nativeDesktop } from "./native";
 import { Saved } from "./Capture";
 import { useEffect, useRef, useState } from "react";
-import {
-  BookOpen,
-  BriefcaseBusiness,
-  CodeXml,
-  Folder,
-  Music,
-  Palette,
-  Check,
-  X,
-} from "lucide-react";
+import { Check, X } from "lucide-react";
 import {
   blank,
   colors,
@@ -22,22 +13,7 @@ import {
   type Change,
   type Draft,
 } from "./model";
-const symbols = {
-  Folder,
-  Code: CodeXml,
-  Book: BookOpen,
-  Music,
-  Briefcase: BriefcaseBusiness,
-  Palette,
-};
-export function Badge({ item }: { item: Draft }) {
-  const Icon = symbols[item.icon];
-  return (
-    <span className={"badge " + item.color}>
-      <Icon />
-    </span>
-  );
-}
+import { Badge, symbols } from "./Badge";
 export type Modal =
   { mode: "Create" } | { mode: "Edit" | "Delete" | "Details"; item: Workspace };
 export function WorkspaceDialog({

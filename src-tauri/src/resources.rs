@@ -262,6 +262,7 @@ pub fn execute(
             .and_then(|_| if stop() { Err(CANCELLED) } else { open(r) });
         match result {
             Ok(msg) => {
+                out.activated = true;
                 out.launched += usize::from(msg == "Launched");
                 out.rows.push(format!("{name} · {msg}"))
             }

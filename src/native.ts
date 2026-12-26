@@ -1,7 +1,6 @@
 import type { Report } from "./detection";
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import {
-  blank,
   defaults,
   update,
   validate,
@@ -72,117 +71,24 @@ export async function savePreferences(prefs: Preferences) {
 let ready = 0;
 export async function health() {
   if (!isTauri())
-    return { ...preview(), status: "Browser preview", smoke: false };
-  const [platform, smoke, state] =
-    await invoke<[string, boolean, Dashboard]>("health");
+    return {
+      ...preview(),
+      status: "Browser preview",
+      smoke: false,
+      probe: false,
+    };
+  const [platform, smoke, state, probe] =
+    await invoke<[string, boolean, Dashboard, boolean]>("health");
   if (smoke) ready = performance.now();
-  return { ...state, status: "Ready · " + platform, smoke };
+  return { ...state, status: "Ready · " + platform, smoke, probe };
 }
 
-// Only requested by the debug executable in an isolated temporary directory.
 export async function smoke(state: Dashboard & { status: string }) {
   const render = Math.round((performance.now() - ready) * 1000);
-  const first = state.items[0];
-  if (!first) {
-    const a = await changeWorkspace({
-      kind: "create",
-      data: { ...blank, name: "Smoke" },
-    });
-    if (!a) return;
-    const b = await changeWorkspace({ kind: "duplicate", id: a.id });
-    if (!b || a.id === b.id) return;
-    await changeWorkspace({ kind: "delete", id: b.id });
-    await changeWorkspace({
-      kind: "edit",
-      id: a.id,
-      data: { ...blank, name: "Reopened", icon: "Music" },
-    });
-    await changeWorkspace({ kind: "favorite", id: a.id, value: true });
-    await savePreferences({ theme: "Dark", sort: "Name", view: "List" });
-  } else if (
-    state.items.length !== 1 ||
-    first.name !== "Reopened" ||
-    !first.favorite ||
-    first.icon !== "Music" ||
-    state.prefs.theme !== "Dark" ||
-    state.prefs.view !== "List" ||
-    state.prefs.sort !== "Name"
-  )
-    return;
-  if (first && ["Ready · Windows", "Ready · macOS"].includes(state.status)) {
-    if (first.layout) {
-      const layout = await loadLayout(first.layout.id);
-      if (
-        layout.apps.length !== 1 ||
-        layout.apps[0]?.windows.length !== 1 ||
-        !layout.apps[0].windows[0]?.bounds
-      )
-        return;
-      const copy = await changeWorkspace({ kind: "duplicate", id: first.id });
-      if (
-        !copy?.layout ||
-        copy.layout.id === first.layout.id ||
-        copy.layout.windows !== 1
-      )
-        return;
-      await clearLayout(copy.id, copy.layout.id);
-      await changeWorkspace({ kind: "delete", id: copy.id });
-      if (!(await loadLayout(first.layout.id)).apps.length) return;
-      if (layout.access !== "Limited") {
-        const preview = layout.mapping;
-        if (!preview?.routes.length) return;
-        const owner = first.resources ? first.id : undefined;
-        let result = await restoreLayout(
-          first.layout.id,
-          undefined,
-          undefined,
-          {
-            revision: preview.revision,
-            choices: preview.routes.map((r) => r.to),
-          },
-          owner,
-        );
-        if (owner && !result.review) return;
-        if (result.confirm)
-          result = await restoreLayout(
-            first.layout.id,
-            result.confirm,
-            undefined,
-            undefined,
-            owner,
-          );
-        if (!result.failed) await restoreLayout(first.layout.id);
-      }
-    } else {
-      let item = first;
-      // Debug smoke only. Rust limits the report and launch target to the fixture.
-      for (let cycle = 0; cycle < 12; cycle++) {
-        const [token, report] = await beginCapture();
-        if (report.apps.length !== 1 || report.apps[0]?.windows.length !== 2)
-          return;
-        const index = report.apps[0].windows.findIndex(
-          (w) => w.title === "Detection fixture",
-        );
-        item = await saveCapture(
-          token,
-          [{ app: 0, windows: [Math.max(0, index)] }],
-          item,
-        );
-        if (!item.layout) return;
-        if (report.access === "Limited") break;
-        const check = await restoreLayout(item.layout.id);
-        if (check.failed || check.restored !== 1 || check.launched) return;
-      }
-    }
-  }
-  document.querySelector<HTMLButtonElement>("#settings")?.click();
-  requestAnimationFrame(() => {
-    if (
-      document.querySelector("h1")?.textContent === "Settings" &&
-      document.querySelector("[role=status]")?.textContent?.includes("Ready")
-    )
-      void invoke("smoke_complete", { render });
-  });
+  return (await import("./smoke")).smoke(
+    state,
+    () => void invoke("smoke_complete", { render }),
+  );
 }
 
 // Share simultaneous requests. When the page that started a scan has gone
@@ -294,3 +200,32 @@ export const saveResources = (id: string, items: Resource[]) =>
   invoke<Workspace>("save_resources", { id, items });
 export const chooseResource = (kind: string) =>
   invoke<string | null>("choose_resource", { kind });
+
+export type Access = {
+  config: { keys: Record<string, string>; tray: boolean };
+  failed: string[];
+  tray_available: boolean;
+};
+export type Entry = Pick<
+  Workspace,
+  "name" | "icon" | "color" | "id" | "favorite"
+> & { ready: boolean };
+export type Catalog = {
+  probe?: boolean;
+  items: Entry[];
+  theme: string;
+  recent: string[];
+  keys: Record<string, string>;
+};
+export async function connect(handle: (action: string) => void) {
+  const events = new Channel<string>(handle);
+  return invoke<Access>("access_connect", { events });
+}
+export const saveAccess = (config: Access["config"] | null) =>
+  invoke<Access>("access_save", { config });
+export const recording = (active: boolean) =>
+  invoke<void>("recording", { active });
+export const quickList = (receive: (data: Catalog) => void) =>
+  invoke<Catalog>("quick_list", { events: new Channel<Catalog>(receive) });
+export const quickAction = (action: string) =>
+  invoke<void>("quick_action", { action });
