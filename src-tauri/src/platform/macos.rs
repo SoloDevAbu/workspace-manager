@@ -419,7 +419,7 @@ impl Operations for Desktop {
         trusted()
             && attr("AXSubrole")
                 .and_then(|v| v.downcast::<CFString>())
-                .is_some_and(|s| s.to_string() == "AXStandardWindow")
+                .is_some_and(|s| s == "AXStandardWindow")
             && attr("AXModal").as_ref().and_then(boolean) == Some(false)
     }
 
