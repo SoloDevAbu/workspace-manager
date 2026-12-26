@@ -628,7 +628,7 @@ impl Operations for Desktop {
             Ok(())
         };
         let minimize = state == &Some(State::Minimized);
-        if !minimize && bounds.is_some() {
+        if !minimize && bounds.is_some() && now.state != Some(State::Minimized) {
             writable("AXPosition")?;
             writable("AXSize")?;
         }
@@ -649,21 +649,31 @@ impl Operations for Desktop {
                 if !self.eligible(live) {
                     return Err("Minimize control unavailable");
                 }
-                if unsafe {
+                // A Dock animation can consume the reply deadline even
+                // though the action completed. Only readback proves success.
+                let _ack = unsafe {
                     AXUIElementPerformAction(
                         control.as_CFTypeRef() as AXUIElementRef,
                         press.as_concrete_TypeRef(),
                     )
-                } != 0
-                {
-                    return Err("Minimize action declined");
-                }
+                };
             } else {
-                write("AXMinimized", &CFBoolean::from(minimize).as_CFType())?;
+                // A failed preflight must still stop immediately. Only a
+                // submitted write with a missing acknowledgement is uncertain.
+                match write("AXMinimized", &CFBoolean::from(minimize).as_CFType()) {
+                    Ok(()) | Err(FAILED) => {}
+                    Err(e) => return Err(e),
+                }
             }
-            for _ in 0..20 {
+            let start = Instant::now();
+            while start.elapsed() < Duration::from_secs(2) {
                 std::thread::sleep(Duration::from_millis(45));
-                let observed = current()?;
+                check()?;
+                let observed = match read_window(proxy, pid, &keys) {
+                    Ok(w) => w,
+                    Err(Issue::Timeout) => continue,
+                    Err(_) => return Err(CHANGED),
+                };
                 if reached(&observed, bounds, state) {
                     return Ok(());
                 }
@@ -673,6 +683,10 @@ impl Operations for Desktop {
             }
             if minimize || current()?.state != Some(State::Normal) {
                 return Err("Window state change not confirmed");
+            }
+            if bounds.is_some() {
+                writable("AXPosition")?;
+                writable("AXSize")?;
             }
         }
         if let Some(b) = bounds.filter(|_| !minimize) {

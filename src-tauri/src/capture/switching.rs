@@ -519,7 +519,6 @@ fn probe_failure(out: &Outcome) {
         crate::platform::DENIED,
         "Window attribute is read-only",
         "Minimize control unavailable",
-        "Minimize action declined",
         "Window state change not confirmed",
         "Could not verify undo",
         "Displays changed. Retry to remap.",

@@ -72,6 +72,9 @@ def restore_probe(fixture, launch, resources=False, edited=False):
     if not launch:
         if "SWITCH_VERIFIED" not in result.stdout:
             raise SystemExit("::error::Controlled switch minimize and undo failed")
+        if sys.platform == "darwin":
+            wait_marker("mini")
+            wait_marker("unmini")
         print("::notice::Controlled movement, minimization and undo verified")
     expected = [["1", "1" if launch else "0", "0"], ["1", "0", "0"]]
     if resources:
