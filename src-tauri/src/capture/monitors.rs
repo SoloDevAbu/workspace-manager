@@ -8,6 +8,17 @@ pub struct Overrides {
     revision: String,
     choices: Vec<Option<usize>>,
 }
+impl Overrides {
+    pub(super) fn validate(&self, key: Uuid, count: usize, now: &[Display]) -> Result<()> {
+        if revision(key, now) != self.revision || self.choices.len() != count {
+            return Err("Displays changed. Reopen details.");
+        }
+        if self.choices.iter().flatten().any(|&j| j >= now.len()) {
+            return Err("Invalid display");
+        }
+        Ok(())
+    }
+}
 #[derive(Serialize)]
 pub struct Details {
     #[serde(flatten)]
@@ -94,12 +105,7 @@ impl<'a> Plan<'a> {
         let mut chosen = vec![None; saved.len()];
         let mut loads = vec![0; now.len()];
         if let Some(m) = &manual {
-            if revision(key, now) != m.revision || m.choices.len() != saved.len() {
-                return Err("Displays changed. Reopen details.");
-            }
-            if m.choices.iter().flatten().any(|&j| j >= now.len()) {
-                return Err("Invalid display");
-            }
+            m.validate(key, saved.len(), now)?;
         }
         let mut edges = vec![];
         for (i, s) in saved.iter().enumerate() {

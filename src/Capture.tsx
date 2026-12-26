@@ -1,6 +1,7 @@
 import { Displays } from "./Displays";
 import { useEffect, useRef, useState } from "react";
-import { Results, rect, count, rows } from "./RunningApps";
+import { count } from "./model";
+import { Results, rect, rows } from "./RunningApps";
 
 import type { Workspace } from "./model";
 import {

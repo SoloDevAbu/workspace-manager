@@ -1,4 +1,4 @@
-import { RunningApps } from "./RunningApps";
+import "./running.css";
 import { WorkspaceCard } from "./WorkspaceCard";
 import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import {
@@ -30,12 +30,16 @@ import type { Modal } from "./WorkspaceDialog";
 import { Restore } from "./Restore";
 import { lazy, Suspense, useEffectEvent } from "react";
 import { connect, quickAction, type Access } from "./native";
+const details = () => import("./details");
+const RunningApps = lazy(async () => ({
+  default: (await details()).RunningApps,
+}));
 const Capture = lazy(async () => ({
-  default: (await import("./Capture")).Capture,
+  default: (await details()).Capture,
 }));
 const Controls = lazy(() => import("./Controls"));
 const WorkspaceDialog = lazy(async () => ({
-  default: (await import("./WorkspaceDialog")).WorkspaceDialog,
+  default: (await details()).WorkspaceDialog,
 }));
 
 type State = Awaited<ReturnType<typeof health>>;
@@ -46,8 +50,7 @@ export function App() {
     health()
       .then(async (data) => {
         // Preview must remain editable if the local server goes offline.
-        if (data.status === "Browser preview")
-          await import("./WorkspaceDialog");
+        if (data.status === "Browser preview") await details();
         document.documentElement.dataset.theme = data.prefs.theme;
         set(data);
       })
@@ -391,7 +394,9 @@ function Shell({ initial }: { initial: State }) {
         }}
       >
         {page === "Running Apps" ? (
-          <RunningApps action={action} status={initial.status} />
+          <Suspense fallback={<p role="status">Loading…</p>}>
+            <RunningApps action={action} status={initial.status} />
+          </Suspense>
         ) : (
           <>
             {" "}

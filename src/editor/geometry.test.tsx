@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import {
+  anchors,
   arrange,
   area,
   changed,
@@ -169,4 +170,28 @@ test("incomplete captures and special states are read-only", () => {
     "Unknown state",
     "No geometry",
   ]);
+});
+
+test("a gesture reuses stable snap stops without mixing displays or tie order", () => {
+  const left = { ...second, id: "3", display: "v", x: -930 };
+  const others = [
+    second,
+    left,
+    { ...second, id: "4", x: 904 },
+    { ...second, id: "5" },
+  ];
+  const cached = anchors(others);
+  expect(cached(screens[0])).toBe(cached(screens[0]));
+  expect(cached(screens[0]).x).not.toContain(-930);
+  expect(cached(screens[1]).x).toContain(-930);
+  expect(transform([first], screens, cached, 202, 0, "e", 7).guides.x).toBe(
+    900,
+  );
+  for (const dx of [198, -1030, 0, 196, 10000]) {
+    for (const edge of ["", "e", "nw"]) {
+      expect(transform([first], screens, cached, dx, 2, edge, 7)).toEqual(
+        transform([first], screens, others, dx, 2, edge, 7),
+      );
+    }
+  }
 });

@@ -85,7 +85,7 @@ pub(super) fn save_for(
     if edits.is_empty() && name.is_none() {
         return Err("No layout changes");
     }
-    let mut snapshot = restore::read_for(&tx, key, os)?;
+    let (mut snapshot, private) = restore::read_for(&tx, key, os)?;
     if snapshot.owner != id {
         return Err(CHANGED);
     }
@@ -113,13 +113,6 @@ pub(super) fn save_for(
     // Rotate the snapshot UUID on each save. Existing approvals and live
     // mapping revisions cover the previous UUID and cannot authorize this edit.
     let next = Uuid::new_v4().to_string();
-    let private: String = tx
-        .query_row(
-            "SELECT locators FROM layouts WHERE snapshot=?",
-            [key.to_string()],
-            |r| r.get(0),
-        )
-        .map_err(|_| STORAGE)?;
     if dest == id {
         remove(&tx, id, key)?;
     }

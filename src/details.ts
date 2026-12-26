@@ -1,0 +1,4 @@
+// One deferred entry for the views sharing detection and capture components.
+export { RunningApps } from "./RunningApps";
+export { WorkspaceDialog } from "./WorkspaceDialog";
+export { Capture } from "./Capture";

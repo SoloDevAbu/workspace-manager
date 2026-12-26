@@ -1,5 +1,5 @@
 import { createRoot } from "react-dom/client";
-import { useState, useRef, useMemo, useEffect } from "react";
+import { useState, useRef, useMemo, useEffect, useLayoutEffect } from "react";
 import { Search, Star } from "lucide-react";
 import {
   quickAction,
@@ -44,10 +44,15 @@ function index({ items, recent }: Catalog) {
   }));
 }
 
+// The native switcher is 440px tall. Keep the visible page, its neighbors
+// and the active descendant mounted, including when keyboard navigation wraps.
+const rowHeight = 46;
 function Quick() {
   const [data, set] = useState<Catalog>();
   const [query, search] = useState("");
   const [at, select] = useState(0);
+  const [first, scroll] = useState(0);
+  const active = useRef<HTMLDivElement>(null);
   const [error, warn] = useState("");
   const field = useRef<HTMLInputElement>(null);
   const busy = useRef(false);
@@ -63,6 +68,7 @@ function Quick() {
       document.documentElement.dataset.theme = d.theme;
       search("");
       select(0);
+      scroll(0);
       warn("");
       set(d);
       busy.current = false;
@@ -75,7 +81,14 @@ function Quick() {
   useEffect(() => {
     if (data?.probe) requestAnimationFrame(() => void quickAction("paint"));
   }, [data]);
-  const [limit, more] = useState(24);
+  useLayoutEffect(() => {
+    active.current?.scrollIntoView({ block: "nearest" });
+  }, [rows, at]);
+  const visible = Array.from(
+    { length: Math.min(24, Math.max(0, rows.length - first)) },
+    (_, i) => i + first,
+  );
+  if (rows[at] && !visible.includes(at)) visible.push(at);
   function run(id: string) {
     if (busy.current && id !== "dismiss") return;
     busy.current = true;
@@ -110,6 +123,7 @@ function Quick() {
           onChange={(e) => {
             search(e.target.value);
             select(0);
+            scroll(0);
           }}
           onKeyDown={(e) => {
             if (!rows.length) return;
@@ -127,51 +141,63 @@ function Quick() {
         <button onClick={() => run("dismiss")}>Esc</button>
       </label>
       <div
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          if (
-            el.scrollHeight - el.scrollTop - el.clientHeight < 80 &&
-            limit < rows.length
+        onScroll={(e) =>
+          scroll(
+            Math.max(
+              0,
+              Math.floor(e.currentTarget.scrollTop / (rowHeight * 8)) * 8 - 8,
+            ),
           )
-            more(limit + 24);
-        }}
+        }
         role="listbox"
         id="results"
         aria-label="Results"
       >
         {error ||
-          (!data
-            ? "Loading…"
-            : !rows.length
-              ? "No matching workspaces or commands"
-              : rows
-                  .slice(0, Math.max(limit, at + 1))
-                  .map(({ id, item, label, recent }, i) => (
-                    <div
-                      role="option"
-                      id={id}
-                      key={id}
-                      aria-selected={at === i}
-                      ref={(el) => {
-                        if (el && at === i)
-                          el.scrollIntoView({ block: "nearest" });
-                      }}
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => run(id)}
-                    >
-                      {item ? (
-                        <Badge item={item} />
-                      ) : (
-                        <span className="badge">↗</span>
-                      )}
-                      <b>{label}</b>
-                      {id === item?.id && item.favorite && (
-                        <Star aria-label="Favorite" />
-                      )}
-                      {recent && <small>Recent</small>}
-                      {data.keys[id] && <kbd>{data.keys[id]}</kbd>}
-                    </div>
-                  )))}
+          (!data ? (
+            "Loading…"
+          ) : !rows.length ? (
+            "No matching workspaces or commands"
+          ) : (
+            <div
+              style={{ position: "relative", height: rowHeight * rows.length }}
+            >
+              {visible.map((i) => {
+                const { id, item, label, recent } = rows[i];
+                return (
+                  <div
+                    role="option"
+                    style={{
+                      position: "absolute",
+                      width: "100%",
+                      height: rowHeight,
+                      top: rowHeight * i,
+                    }}
+                    id={id}
+                    key={id}
+                    aria-posinset={i + 1}
+                    aria-setsize={rows.length}
+                    aria-selected={at === i}
+                    ref={at === i ? active : null}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => run(id)}
+                  >
+                    {item ? (
+                      <Badge item={item} />
+                    ) : (
+                      <span className="badge">↗</span>
+                    )}
+                    <b>{label}</b>
+                    {id === item?.id && item.favorite && (
+                      <Star aria-label="Favorite" />
+                    )}
+                    {recent && <small>Recent</small>}
+                    {data.keys[id] && <kbd>{data.keys[id]}</kbd>}
+                  </div>
+                );
+              })}
+            </div>
+          ))}
       </div>
       <footer>
         <span>↑ ↓ &nbsp; Navigate</span>

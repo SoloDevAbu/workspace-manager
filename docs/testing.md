@@ -102,3 +102,18 @@ Run `cargo test --locked --lib edit_preserves` from src-tauri. The SQLite test r
 The existing controlled Windows and Mac smoke saves a 32-unit horizontal shift and 24-unit width increase through editor IPC after verifying resource restoration. The running test window must still have its original geometry immediately after save. A new app process opens the edited snapshot, approves only the isolated fixture, restores twice and exits. Independent WinForms and AppKit checks compare against the edited frame and count launches. On a Mac without Accessibility the placement portion remains skipped. Native tests cover persistence and actual placement, while browser interaction tests cover the gestures.
 
 On physical hardware check pointer capture across window edges, Retina and mixed-DPI desktops, system theme changes, close and quit with a dirty draft, dock and menu bar changes, oversized app minimums and a monitor unplug between save and restore. Verify an explicit Restore after restart for both the original and a named copy. Hosted tests do not measure display compositor latency or guarantee that every third-party app accepts placements.
+
+## Phase 8.1 diagnostics
+
+Use a current production build once. For local Linux runs export CHROMIUM_PATH=/usr/bin/chromium. Run these sequentially with no other builds or previews running.
+
+```sh
+pnpm e2e editor.spec.ts -g benchmark --workers=1 --repeat-each=3
+EDITOR_DISTINCT=1 pnpm e2e editor.spec.ts -g 'benchmark 500'
+EDITOR_SOAK=30 pnpm e2e editor.spec.ts -g 'repeated editor|bounded undo' --workers=1
+pnpm e2e access.spec.ts -g 'Quick search'
+```
+
+The distinct variant offsets each fixture rectangle to expose overdraw. The soak runs 10–100 open, preset, keyboard, undo, fit and discard cycles. CDP collects garbage after two frames before sampling at cycle 5 and at the end. Compare DOM nodes and listeners alongside JS heap. The history case checks 300 movements, the 100-step limit, redo invalidation and reset. These extended cases stay outside normal PR runs. The existing Validate workflow has an optional soak input for 50 cycles and a ten-minute native hidden tray sample. The usual 21 switcher opens, 12 authorized capture/restore cycles, platform installers and path-triggered two-minute tray sample remain in place.
+
+Run `cargo test --locked --lib capture::` under src-tauri for stale consent, revocation, cancelled launch waits, resource/placement ownership, edited geometry after reopening, changed work areas and original-screen recovery. The platform fixtures remain isolated from personal data.
