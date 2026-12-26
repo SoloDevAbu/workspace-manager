@@ -1,3 +1,5 @@
+@import "./quick.css";
+
 :root {
   font:
     14px system-ui,
@@ -661,4 +663,14 @@ dialog.restore {
 }
 button[hidden] {
   display: none;
+}
+
+.options .check {
+  margin: 10px 0;
+}
+.options input:not([type="checkbox"]) {
+  margin-left: 8px;
+}
+article small strong {
+  color: var(--accent);
 }

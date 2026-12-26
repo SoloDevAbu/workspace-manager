@@ -375,9 +375,54 @@ fn public_windows(scan: &mut Scan, fallback: &HashSet<u32>) {
 use objc2_app_kit::{NSRunningApplication, NSWorkspaceOpenConfiguration};
 use objc2_foundation::{NSBundle, NSURL};
 use std::path::Path;
-pub struct Desktop(Vec<Display>);
+pub struct Desktop(Vec<Display>, Vec<String>);
+
+// Only retained AX window proxies are stored. Transfer ownership between
+// serialized workers, never access an element concurrently or offload AppKit.
+#[derive(Clone, PartialEq)]
+pub struct Ticket(CFType);
+unsafe impl Send for Ticket {}
 
 impl Operations for Desktop {
+    fn ticket(&self, l: &Live) -> Option<Ticket> {
+        Some(Ticket(l.element.clone()))
+    }
+    fn others(&self, _stop: &dyn Fn() -> bool) -> Vec<String> {
+        self.1.clone()
+    }
+    fn observe(&self, key: &str, l: &Live) -> Result<Window> {
+        if !self.running(key)?.contains(&l.window.pid) {
+            return Err(CHANGED);
+        }
+        read_window(
+            l.element.as_CFTypeRef() as AXUIElementRef,
+            l.window.pid,
+            &attributes(false),
+        )
+        .map_err(|_| CHANGED)
+    }
+    fn eligible(&self, l: &Live) -> bool {
+        let proxy = l.element.as_CFTypeRef() as AXUIElementRef;
+        let attr = |name: &str| {
+            let mut ptr = ptr::null();
+            let key = CFString::new(name);
+            // Copy returns a retained reference, owned until this check ends.
+            unsafe {
+                if AXUIElementCopyAttributeValue(proxy, key.as_concrete_TypeRef(), &mut ptr) != 0
+                    || ptr.is_null()
+                {
+                    return None;
+                }
+                Some(CFType::wrap_under_create_rule(ptr))
+            }
+        };
+        trusted()
+            && attr("AXSubrole")
+                .and_then(|v| v.downcast::<CFString>())
+                .is_some_and(|s| s.to_string() == "AXStandardWindow")
+            && attr("AXModal").as_ref().and_then(boolean) == Some(false)
+    }
+
     fn fixture_owner(&self, pid: u32, path: &str) -> bool {
         NSRunningApplication::runningApplicationWithProcessIdentifier(pid as i32)
             .and_then(|a| a.bundleURL())
@@ -392,7 +437,14 @@ impl Operations for Desktop {
         if !trusted() {
             return Err(DENIED);
         }
-        Ok(Self(scan.report.displays))
+        Ok(Self(
+            scan.report.displays,
+            scan.report
+                .apps
+                .into_iter()
+                .filter_map(|a| a.identity)
+                .collect(),
+        ))
     }
     fn displays(&self) -> &[Display] {
         &self.0
@@ -673,4 +725,11 @@ pub fn open_resource(
         );
     }
     Ok("Open requested")
+}
+
+#[cfg(test)]
+impl Ticket {
+    pub(super) fn synthetic(n: usize) -> Self {
+        Self(CFNumber::from(n as i64).as_CFType())
+    }
 }

@@ -379,7 +379,75 @@ impl Desktop {
     }
 }
 
+// HWND alone is reusable. Bind it to the owning thread and process creation.
+#[derive(Clone, PartialEq)]
+pub struct Ticket(usize, u32, u64);
 impl Operations for Desktop {
+    fn ticket(&self, l: &Live) -> Option<Ticket> {
+        use windows_sys::Win32::Foundation::FILETIME;
+        unsafe {
+            let mut pid = 0;
+            let thread = GetWindowThreadProcessId(l.handle, &mut pid);
+            if thread == 0 || pid != l.window.pid {
+                return None;
+            }
+            let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if p.is_null() {
+                return None;
+            }
+            let mut times = [FILETIME::default(); 4];
+            let [a, b, c, d] = &mut times;
+            let ok = GetProcessTimes(p, a, b, c, d);
+            CloseHandle(p);
+            (ok != 0).then_some(Ticket(
+                l.handle as usize,
+                thread,
+                (u64::from(a.dwHighDateTime) << 32) | u64::from(a.dwLowDateTime),
+            ))
+        }
+    }
+    fn observe(&self, key: &str, l: &Live) -> Result<Window> {
+        Ok(self
+            .read(l.handle, &[l.window.pid], Some(key))
+            .ok_or(CHANGED)?
+            .window)
+    }
+    fn eligible(&self, l: &Live) -> bool {
+        let h = l.handle;
+        let mut cloak = 0u32;
+        unsafe {
+            let style = GetWindowLongW(h, GWL_STYLE) as u32;
+            style & (WS_DISABLED | WS_POPUP) == 0
+                && style & WS_CAPTION == WS_CAPTION
+                && GetWindow(h, GW_OWNER).is_null()
+                && style & WS_MINIMIZEBOX != 0
+                && GetWindowLongW(h, GWL_EXSTYLE) as u32
+                    & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST)
+                    == 0
+                && DwmGetWindowAttribute(
+                    h,
+                    DWMWA_CLOAKED as u32,
+                    (&mut cloak as *mut u32).cast(),
+                    4,
+                ) >= 0
+                && cloak == 0
+        }
+    }
+    fn others(&self, stop: &dyn Fn() -> bool) -> Vec<String> {
+        let mut scan = Scan::new(Access::Standard);
+        for (i, &h) in self.handles.iter().enumerate() {
+            if stop() {
+                break;
+            }
+            inspect(&mut scan, h, &self.monitors, i, false);
+        }
+        scan.report
+            .apps
+            .into_iter()
+            .filter_map(|a| a.locator)
+            .collect()
+    }
+
     fn refresh_inventory(&self) {
         self.refresh.set(true)
     }
@@ -735,4 +803,11 @@ fn create_process(key: &str, args: &[&str], stop: &dyn Fn() -> bool) -> Result<(
         CloseHandle(process.hProcess);
     }
     Ok(())
+}
+
+#[cfg(test)]
+impl Ticket {
+    pub(super) fn synthetic(n: usize) -> Self {
+        Self(n, 0, 0)
+    }
 }

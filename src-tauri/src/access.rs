@@ -16,6 +16,7 @@ use tauri::{
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use uuid::Uuid;
+use workspace_manager::capture::switching::{Policies, View};
 use workspace_manager::{
     activation::{Config, Preferences},
     workspace::{Result, Workspace},
@@ -47,6 +48,7 @@ impl From<&Workspace> for Entry {
 }
 #[derive(Default)]
 struct Index {
+    session: View,
     items: Vec<Entry>,
     theme: String,
     prefs: Preferences,
@@ -69,12 +71,14 @@ pub struct Access {
 }
 #[derive(Serialize)]
 pub struct Settings {
+    session: View,
     config: Config,
     failed: Vec<String>,
     tray_available: bool,
 }
 #[derive(Serialize)]
 pub struct Catalog {
+    session: View,
     probe: bool,
     items: Vec<Entry>,
     theme: String,
@@ -109,8 +113,23 @@ impl Index {
         }
         for id in &self.prefs.recent {
             if let Some(w) = self.items.iter().find(|w| w.id == *id && w.ready) {
-                rows.push((format!("recent:{id}"), format!("Recent · {}", w.name)))
+                let label = if self.session.active == Some(*id) {
+                    if self.session.partial {
+                        "Partial"
+                    } else {
+                        "Active"
+                    }
+                } else {
+                    "Recent"
+                };
+                rows.push((format!("recent:{id}"), format!("{label} · {}", w.name)))
             }
+        }
+        if self.session.previous.is_some() {
+            rows.push(("previous".into(), "Switch to Previous Workspace".into()))
+        }
+        if self.session.undo {
+            rows.push(("undo".into(), "Undo Last Switch".into()))
         }
         for (id, name) in [
             ("capture", "Capture current desktop"),
@@ -168,6 +187,7 @@ fn settings(app: &AppHandle) -> Settings {
     let access = app.state::<Access>();
     let i = access.index.lock().unwrap();
     Settings {
+        session: i.session.clone(),
         config: i.prefs.config.clone(),
         failed: i.failed.clone(),
         tray_available: access.tray.load(Ordering::Acquire),
@@ -282,6 +302,9 @@ pub fn changed(app: &AppHandle, db: &Connection, item: Option<&Workspace>, delet
             i.items.retain(|r| r.id != id);
             let mut prefs = i.prefs.clone();
             prefs.recent.retain(|v| *v != id);
+            prefs.config.switching.overrides.remove(&id);
+            i.session.forget(id);
+            super::detection::forget(id);
             prefs.config.keys.remove(&id.to_string());
             pruned = Some(prefs);
         }
@@ -313,20 +336,37 @@ pub fn changed(app: &AppHandle, db: &Connection, item: Option<&Workspace>, delet
         let _ = tray(app);
     }
 }
-pub fn used(app: &AppHandle, db: &Connection, id: Uuid) {
+pub fn policies(app: &AppHandle) -> Policies {
+    app.state::<Access>()
+        .index
+        .lock()
+        .unwrap()
+        .prefs
+        .config
+        .switching
+        .clone()
+}
+pub fn used(app: &AppHandle, db: &Connection, view: View, recent: bool) {
     let state = app.state::<Access>();
     let prefs = {
         let mut i = state.index.lock().unwrap();
-        if i.actions.is_none()
-            || i.prefs.recent.first() == Some(&id)
-            || !i.items.iter().any(|w| w.id == id)
-        {
+        let before = i.menu();
+        i.session = view;
+        let mut changed = None;
+        if let Some(id) = i.session.active.filter(|id| {
+            recent && i.prefs.recent.first() != Some(id) && i.items.iter().any(|w| w.id == *id)
+        }) {
+            i.prefs.used(id);
+            changed = Some(i.prefs.clone());
+        }
+        if before == i.menu() && changed.is_none() {
             return;
         }
-        i.prefs.used(id);
-        i.prefs.clone()
+        changed
     };
-    let _ = prefs.save(db);
+    if let Some(prefs) = prefs {
+        let _ = prefs.save(db);
+    }
     let _ = tray(app);
 }
 #[tauri::command]
@@ -375,6 +415,7 @@ pub fn quick_list(window: WebviewWindow, events: Channel<Catalog>) -> Result<Cat
 }
 fn catalog(i: &Index) -> Catalog {
     Catalog {
+        session: i.session.clone(),
         probe: probe(),
         items: i.items.clone(),
         recent: i.prefs.recent.clone(),
@@ -407,7 +448,7 @@ pub fn quick_action(window: WebviewWindow, action: String) -> Result<()> {
             }
             if !matches!(
                 action.as_str(),
-                "dismiss" | "create" | "settings" | "running" | "capture"
+                "dismiss" | "undo" | "previous" | "create" | "settings" | "running" | "capture"
             ) {
                 let id = Uuid::parse_str(action.strip_prefix("edit:").unwrap_or(&action))
                     .map_err(|_| BAD)?;
@@ -829,6 +870,21 @@ mod tests {
         assert_eq!(i.menu()[3].0, format!("recent:{id}"));
         assert!(!catalog(&i).keys.contains_key("toggle"));
         assert_eq!(registrations(&i.prefs.config).unwrap().len(), 3);
+    }
+    #[test]
+    fn switching_actions_follow_session_availability() {
+        let mut i = Index::default();
+        assert!(!i.menu().iter().any(|(k, _)| k == "undo" || k == "previous"));
+        i.session.undo = true;
+        i.session.previous = Some(Uuid::new_v4());
+        for key in ["undo", "previous"] {
+            assert!(i.menu().iter().any(|(k, _)| k == key));
+            i.registered.insert(42, key.into());
+            assert_eq!(i.key_event(42, true).as_deref(), Some(key));
+            assert!(i.key_event(42, true).is_none());
+            i.key_event(42, false);
+        }
+        assert!(catalog(&i).session.undo);
     }
     #[test]
     fn mixed_dpi_stays_inside_active_work_area() {

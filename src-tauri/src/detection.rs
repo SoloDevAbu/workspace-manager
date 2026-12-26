@@ -294,7 +294,25 @@ fn cancellation_belongs_to_one_operation() {
     assert!(flag.load(Ordering::Acquire));
 }
 use std::{collections::HashSet, time::Instant};
+use workspace_manager::{
+    capture::switching::{Context, Mode, Session as SwitchSession},
+    platform::{Desktop, Operations},
+};
 use workspace_manager::{platform, resources};
+static SESSION: std::sync::LazyLock<Mutex<SwitchSession>> =
+    std::sync::LazyLock::new(Default::default);
+pub fn forget(id: Uuid) {
+    if let Ok(mut s) = SESSION.try_lock() {
+        s.forget(id)
+    }
+}
+fn resource_key(r: &resources::Resource) -> Option<String> {
+    (r.kind != resources::Kind::Application && !r.new_window).then(|| {
+        platform::fingerprint(
+            &serde_json::to_string(&(r.kind, &r.target, r.code)).expect("resource identity"),
+        )
+    })
+}
 struct Consent {
     token: Uuid,
     digest: String,
@@ -315,14 +333,19 @@ fn remember(
     });
     Ok(())
 }
-fn consume(allow: Option<Uuid>, digest: &str) -> Result<Option<Consent>> {
+fn consume(allow: Option<Uuid>, digest: &str, review: &str) -> Result<Option<Consent>> {
     Ok(CONSENT
         .lock()
         .map_err(|_| "Restore interrupted")?
         .take()
         .filter(|c| {
             Some(c.token) == allow
-                && c.digest == digest
+                && c.digest
+                    == if c.completed.is_some() {
+                        digest
+                    } else {
+                        review
+                    }
                 && c.created.elapsed() < Duration::from_secs(120)
         }))
 }
@@ -330,11 +353,15 @@ fn consume(allow: Option<Uuid>, digest: &str) -> Result<Option<Consent>> {
 fn resource_approval_is_single_use_and_bound_to_config() {
     let id = Uuid::new_v4();
     remember(id, "a".into(), None).unwrap();
-    assert!(consume(Some(id), "b").unwrap().is_none());
-    assert!(consume(Some(id), "a").unwrap().is_none());
+    assert!(consume(Some(id), "b", "b").unwrap().is_none());
+    assert!(consume(Some(id), "a", "a").unwrap().is_none());
     remember(id, "a".into(), Some((Outcome::default(), HashSet::new()))).unwrap();
-    assert!(consume(Some(id), "a").unwrap().unwrap().completed.is_some());
-    assert!(consume(Some(id), "a").unwrap().is_none());
+    assert!(consume(Some(id), "a", "a")
+        .unwrap()
+        .unwrap()
+        .completed
+        .is_some());
+    assert!(consume(Some(id), "a", "a").unwrap().is_none());
 }
 #[tauri::command]
 pub async fn restore_layout(
@@ -343,31 +370,42 @@ pub async fn restore_layout(
     workspace: Option<Uuid>,
     allow: Option<Uuid>,
     mapping: Option<monitors::Overrides>,
+    undo: Option<bool>,
     run: Uuid,
 ) -> Result<Outcome> {
     if window.label() != "main" {
         return Err("Unknown window");
     }
+    let undo = undo.unwrap_or(false);
+    if undo && (workspace.is_some() || key.is_some() || mapping.is_some() || allow.is_some()) {
+        return Err("Invalid undo");
+    }
     let flag = RUNS.lock().map_err(|_| "Restore interrupted")?.begin(run)?;
-    let guard = Guard;
+    let guard = Arc::new(Guard);
+    let worker_guard = guard.clone();
     let deadline = Instant::now() + Duration::from_secs(45);
-    let (mut snapshot, list) = super::with_db(window.clone(), move |db| {
-        let snapshot = key.map(|k| restore::read(db, k)).transpose()?;
-        let list = if let Some(id) = workspace {
-            if snapshot.as_ref().is_some_and(|s| s.owner != id) {
-                return Err("Layout changed");
-            }
-            resources::read(db, id)?
-        } else {
-            vec![]
-        };
-        Ok((snapshot, list))
-    })
-    .await?;
+    let (mut snapshot, list) = if undo {
+        (None, vec![])
+    } else {
+        super::with_db(window.clone(), move |db| {
+            let snapshot = key.map(|k| restore::read(db, k)).transpose()?;
+            let list = if let Some(id) = workspace {
+                if snapshot.as_ref().is_some_and(|s| s.owner != id) {
+                    return Err("Layout changed");
+                }
+                resources::read(db, id)?
+            } else {
+                vec![]
+            };
+            Ok((snapshot, list))
+        })
+        .await?
+    };
     let owner = workspace.or_else(|| snapshot.as_ref().map(|s| s.owner));
     let owner_window = window.clone();
+    let prefs = super::access::policies(window.app_handle());
     let result = tauri::async_runtime::spawn_blocking(move || {
-        let _guard = guard;
+        let _guard = worker_guard;
         let _scan = ACTIVE
             .try_lock()
             .map_err(|_| "Scan in progress. Retry shortly.")?;
@@ -381,23 +419,74 @@ pub async fn restore_layout(
         if stop() {
             return Err(platform::CANCELLED);
         }
-        let items = resources::plan(&list);
+        let mut session = SESSION.try_lock().map_err(|_| "Switch busy")?;
+        let inventory_now = || inventory(&window);
+        if undo {
+            let desktop = Desktop::start(prepare(&window)?)?;
+            *CONSENT.lock().map_err(|_| "Restore interrupted")? = None;
+            restore::discard_approval()?;
+            return session.undo(Context {
+                desktop: &desktop,
+                inventory: &inventory_now,
+                stop: &stop,
+                fixture: fixture.as_deref(),
+            });
+        }
+        let id = owner.ok_or("Workspace unavailable")?;
+        let policy = prefs.policy(id);
+        let mut items = resources::plan(&list);
+        let mut opened = HashSet::new();
+        let mut keys = HashSet::new();
+        let mut opaque = false;
+        for r in &items {
+            if let Some(key) = platform::app_key(r) {
+                keys.insert(key);
+            } else {
+                opaque = true
+            }
+        }
+        let continuing = session.continuing(allow);
+        if !policy.repeat {
+            items.retain(|r| {
+                if let Some(hash) = resource_key(r).filter(|h| session.opened.contains(h)) {
+                    opened.insert(hash);
+                    return continuing;
+                }
+                true
+            });
+        }
+        let reused = opened.len();
         let mut manual = Outcome::default();
         let mut requested = HashSet::new();
         let mut fingerprint = None;
-        if !items.is_empty() {
-            let digest = platform::fingerprint(
-                &serde_json::to_string(&(workspace, key, &list))
+        if reused > 0 || !items.is_empty() {
+            fingerprint = Some(platform::fingerprint(
+                &serde_json::to_string(&(workspace, key, &list, policy))
                     .map_err(|_| "Configuration unavailable")?,
+            ));
+        }
+        if !items.is_empty() {
+            let digest = fingerprint.as_deref().ok_or("Review unavailable")?;
+            // Bind an initial review to the exact dispatch subset. A second
+            // review only authorizes missing snapshot apps, never more resources.
+            let review_digest = platform::fingerprint(
+                &serde_json::to_string(&(&digest, &items)).map_err(|_| "Review unavailable")?,
             );
-            let consent = consume(allow, &digest)?;
+            let consent = consume(allow, digest, &review_digest)?;
             let Some(consent) = consent else {
                 let preview = resources::review(&items);
-                remember(preview.confirm.ok_or("Review unavailable")?, digest, None)?;
+                remember(
+                    preview.confirm.ok_or("Review unavailable")?,
+                    review_digest,
+                    None,
+                )?;
                 return Ok(preview);
             };
-            fingerprint = Some(digest);
+
             if let Some(previous) = consent.completed {
+                if continuing {
+                    opened.clone_from(&session.opened);
+                }
                 (manual, requested) = previous
             } else {
                 if let Some(choices) = &mapping {
@@ -421,6 +510,9 @@ pub async fn restore_layout(
                         return Ok("Already requested");
                     }
                     let message = platform::open_resource(r, fixture.as_deref(), &stop)?;
+                    if let Some(hash) = resource_key(r) {
+                        opened.insert(hash);
+                    }
                     if let Some(id) = app {
                         requested.insert(id);
                     }
@@ -428,50 +520,90 @@ pub async fn restore_layout(
                 });
             }
         }
-        let Some(mut layout) = snapshot.take() else {
-            if items.is_empty() {
+        if reused > 0 && !continuing {
+            manual
+                .rows
+                .push(format!("{} shared resources already opened", reused));
+            manual.activated = true;
+        }
+        let mut desktop = None;
+        let mut result = if stop() || snapshot.is_none() {
+            if stop() && manual.failed == 0 {
+                manual.issue("Restore", platform::CANCELLED)
+            }
+            if manual.rows.is_empty() {
                 manual.rows.push("No enabled resources".into())
             }
-            return Ok(manual);
-        };
-        if stop() {
-            if manual.failed == 0 {
-                manual.issue("Restore", platform::CANCELLED);
-            }
-            return Ok(manual);
-        }
-        layout.requested = requested.clone();
-        let result = prepare(&window).and_then(|seed| {
-            restore::execute(
-                layout,
-                seed,
-                allow,
-                fixture.as_deref(),
-                &stop,
-                mapping,
-                &|| inventory(&window),
-            )
-        });
-        let result = if let Some(digest) = fingerprint {
-            match result {
-                Ok(mut out) => {
-                    out.rows.splice(0..0, manual.rows.iter().cloned());
-                    out.activated |= manual.activated;
-                    out.failed += manual.failed;
-                    out.launched += manual.launched;
-                    if let Some(token) = out.confirm {
-                        remember(token, digest, Some((manual, requested)))?
-                    }
-                    Ok(out)
-                }
-                Err(e) => {
-                    manual.issue("Layout", e);
-                    Ok(manual)
+            if !stop() && manual.activated && policy.mode != Mode::Leave && !opaque {
+                match prepare(&window).and_then(Desktop::start) {
+                    Ok(d) => desktop = Some(d),
+                    Err(e) => manual.issue("Minimize", e),
                 }
             }
+            Ok(manual)
         } else {
-            result
+            let mut layout = snapshot.take().ok_or("Layout unavailable")?;
+            layout.requested = requested;
+            if policy.keep {
+                layout.keep = session.shared(id, allow)
+            }
+            let requested = layout.requested.clone();
+            let result = prepare(&window).and_then(Desktop::start).and_then(|d| {
+                restore::execute(
+                    layout,
+                    desktop.insert(d),
+                    allow,
+                    fixture.as_deref(),
+                    &stop,
+                    mapping,
+                    &inventory_now,
+                )
+            });
+            if fingerprint.is_some() {
+                match result {
+                    Ok(mut out) => {
+                        out.rows.splice(0..0, manual.rows.iter().cloned());
+                        out.activated |= manual.activated;
+                        out.failed += manual.failed;
+                        out.launched += manual.launched;
+                        if let (Some(token), Some(digest)) = (out.confirm, fingerprint) {
+                            remember(token, digest, Some((manual, requested)))?
+                        }
+                        Ok(out)
+                    }
+                    Err(e) => {
+                        manual.issue("Layout", e);
+                        Ok(manual)
+                    }
+                }
+            } else {
+                result
+            }
         };
+        if let Ok(out) = &mut result {
+            out.trace.keys.extend(keys);
+            let context = desktop.as_ref().map(|d| Context {
+                desktop: d,
+                inventory: &inventory_now,
+                stop: &stop,
+                fixture: fixture.as_deref(),
+            });
+            session.finish(id, &prefs, context, allow, opened, opaque, out);
+            #[cfg(debug_assertions)]
+            if super::smoke_mode()
+                && std::env::var_os("WM_SWITCH_TEST").is_some()
+                && out.session.undo
+            {
+                let d = desktop.as_ref().ok_or(platform::BLOCKED)?;
+                session.probe(Context {
+                    desktop: d,
+                    inventory: &inventory_now,
+                    stop: &stop,
+                    fixture: fixture.as_deref(),
+                })?;
+                println!("SWITCH_VERIFIED");
+            }
+        }
         if super::smoke_mode() {
             match &result {
                 Ok(out) => println!(
@@ -492,19 +624,17 @@ pub async fn restore_layout(
     if !super::smoke_mode() && result.confirm.is_some() {
         super::access::show(owner_window.app_handle())
     }
-    if !super::smoke_mode()
-        && !result.review
-        && (result.activated || result.restored > 0 || result.launched > 0)
-    {
-        if let Some(id) = owner {
-            let app = owner_window.app_handle().clone();
-            let _ = super::with_db(owner_window, move |db| {
-                super::access::used(&app, db, id);
-                Ok(())
-            })
-            .await;
-        }
+    if !super::smoke_mode() && !result.review {
+        let app = owner_window.app_handle().clone();
+        let view = result.session.clone();
+        let recent = !undo && (result.activated || result.restored > 0 || result.launched > 0);
+        let _ = super::with_db(owner_window, move |db| {
+            super::access::used(&app, db, view, recent);
+            Ok(())
+        })
+        .await;
     }
+    drop(guard);
     Ok(result)
 }
 pub fn shutdown() {
@@ -535,4 +665,32 @@ pub async fn edit_layout(
         Ok(item)
     })
     .await
+}
+
+#[test]
+fn shared_resources_are_exact_and_new_windows_are_never_suppressed() {
+    use resources::{Kind, Resource};
+    let mut r = Resource {
+        kind: Kind::Website,
+        target: "https://example.invalid/".into(),
+        name: String::new(),
+        enabled: true,
+        delay: 0,
+        skip: false,
+        code: false,
+        new_window: false,
+        directory: String::new(),
+    };
+    let hash = resource_key(&r).unwrap();
+    assert!(!hash.contains("example"));
+    r.name = "custom".into();
+    r.delay = 3;
+    assert_eq!(resource_key(&r).unwrap(), hash);
+    r.target.push('a');
+    assert_ne!(resource_key(&r).unwrap(), hash);
+    r.kind = Kind::Application;
+    assert!(resource_key(&r).is_none());
+    r.kind = Kind::Project;
+    r.new_window = true;
+    assert!(resource_key(&r).is_none());
 }

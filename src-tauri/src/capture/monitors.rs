@@ -38,7 +38,7 @@ struct Route {
     #[serde(skip)]
     area: Rect,
 }
-fn revision(key: Uuid, now: &[Display]) -> String {
+pub(super) fn revision(key: Uuid, now: &[Display]) -> String {
     let hints: Vec<_> = now.iter().map(|d| &d.hint).collect();
     fingerprint(&serde_json::to_string(&(key, now, hints)).expect("display inventory"))
 }

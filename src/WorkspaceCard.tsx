@@ -13,6 +13,7 @@ const date = new Intl.DateTimeFormat(undefined, {
 });
 type Props = {
   w: Workspace;
+  status?: string;
   sort: Preferences["sort"];
   busy: boolean;
   expanded: boolean;
@@ -24,6 +25,7 @@ type Props = {
 export const WorkspaceCard = memo(function WorkspaceCard({
   w,
   sort,
+  status,
   busy,
   expanded,
   change,
@@ -48,6 +50,7 @@ export const WorkspaceCard = memo(function WorkspaceCard({
           {w.name}
         </button>
         <small>
+          {status && <strong>{status} · </strong>}
           {w.resources ? count(w.resources, "resource") + " · " : null}
           {w.layout
             ? count(w.layout.apps, "app") +

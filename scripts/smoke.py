@@ -55,9 +55,13 @@ def wait_marker(name):
 
 def restore_probe(fixture, launch, resources=False, edited=False):
     result = run([*command, "--smoke"], capture_output=True, text=True,
-                 env={**env, "WM_RESTORE_FIXTURE": fixture["WM_RESTORE_FIXTURE"]}, timeout=35)
+                 env={**env, **({} if launch else {"WM_SWITCH_TEST": "1"}), "WM_RESTORE_FIXTURE": fixture["WM_RESTORE_FIXTURE"]}, timeout=35)
     samples = [line.split()[1:] for line in result.stdout.splitlines()
                if line.startswith("RESTORE_RESULT ")]
+    if not launch:
+        if "SWITCH_VERIFIED" not in result.stdout:
+            raise SystemExit("::error::Controlled switch minimize and undo failed")
+        print("::notice::Controlled movement, minimization and undo verified")
     expected = [["1", "1" if launch else "0", "0"], ["1", "0", "0"]]
     if resources:
         expected[0][1] = "1" if sys.platform == "win32" else "0"

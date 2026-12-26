@@ -10,6 +10,8 @@ use uuid::Uuid;
 pub struct Config {
     pub keys: BTreeMap<String, String>,
     pub tray: bool,
+    #[serde(default)]
+    pub switching: crate::capture::switching::Policies,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -23,6 +25,7 @@ impl Default for Config {
             .map(|(a, k)| (a.into(), k.into()))
             .collect(),
             tray: false,
+            switching: Default::default(),
         }
     }
 }
@@ -60,16 +63,23 @@ impl Preferences {
         self.config
             .keys
             .retain(|action, _| valid_action(action, ids));
+        self.config
+            .switching
+            .overrides
+            .retain(|id, _| ids.contains(id));
         self.recent.retain(|id| ids.contains(id));
         self.recent.truncate(5);
     }
 }
 fn valid_action(action: &str, ids: &HashSet<Uuid>) -> bool {
-    matches!(action, "switch" | "toggle" | "capture")
-        || Uuid::parse_str(action).is_ok_and(|id| ids.contains(&id) && id.to_string() == action)
+    matches!(
+        action,
+        "switch" | "toggle" | "capture" | "previous" | "undo"
+    ) || Uuid::parse_str(action).is_ok_and(|id| ids.contains(&id) && id.to_string() == action)
 }
 impl Config {
     pub fn validate(&self, ids: &HashSet<Uuid>) -> Result<()> {
+        self.switching.validate(ids)?;
         let mut seen = HashSet::new();
         for (a, k) in &self.keys {
             if !valid_action(a, ids) {
@@ -129,6 +139,14 @@ mod tests {
         let id = Uuid::new_v4();
         let mut prefs = Preferences::default();
         prefs.config.tray = true;
+        prefs.config.switching.overrides.insert(
+            id,
+            crate::capture::switching::Policy {
+                keep: true,
+                ..Default::default()
+            },
+        );
+        prefs.config.switching.exclude = "code.exe".into();
         prefs
             .config
             .keys
@@ -149,6 +167,12 @@ mod tests {
         copy.prune(&HashSet::new());
         assert_eq!(copy.config.keys, Config::default().keys);
         assert!(copy.recent.is_empty());
+        assert!(copy.config.switching.overrides.is_empty());
+        let mut legacy: Config = serde_json::from_str(r#"{"tray":false,"keys":{}}"#).unwrap();
+        assert_eq!(legacy.switching, Default::default());
+        legacy.keys.insert("undo".into(), "Ctrl+Alt+U".into());
+        legacy.keys.insert("previous".into(), "Ctrl+Alt+P".into());
+        legacy.validate(&HashSet::new()).unwrap();
     }
     #[test]
     fn reject_conflicts_unmodified_keys_and_unknown_actions() {

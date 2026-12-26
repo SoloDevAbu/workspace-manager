@@ -103,6 +103,19 @@ export async function smoke(
             undefined,
             owner,
           );
+        if (!owner && !result.failed && !result.launched) {
+          if (!result.session?.undo) return;
+          const undo = await restoreLayout(
+            null,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            true,
+          );
+          if (undo.failed || undo.restored !== 1 || undo.session?.undo) return;
+          result = await restoreLayout(first.layout.id);
+        }
         if (!result.failed) await restoreLayout(first.layout.id);
         if (owner && !result.failed) {
           const w = layout.apps[0].windows[0];
