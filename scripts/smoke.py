@@ -63,6 +63,8 @@ def restore_probe(fixture, launch, resources=False, edited=False):
         # Only fixed stages and numeric counts from the isolated fixture.
         stages = [line for line in (error.stdout or b"").decode(errors="ignore").splitlines()
                   if line.startswith("SWITCH_STAGE ")]
+        if sys.platform == "darwin":
+            stages.append("AppKit mini / unmini " + str([(root / name).exists() for name in ("mini", "unmini")]))
         print("::error::Fixture timeout", stages)
         raise SystemExit(1) from None
     samples = [line.split()[1:] for line in result.stdout.splitlines()

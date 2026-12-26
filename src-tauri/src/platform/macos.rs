@@ -383,6 +383,45 @@ pub struct Desktop(Vec<Display>, Vec<String>);
 pub struct Ticket(CFType);
 unsafe impl Send for Ticket {}
 
+fn attribute(proxy: AXUIElementRef, name: &str) -> Option<CFType> {
+    let mut ptr = ptr::null();
+    let key = CFString::new(name);
+    // The caller holds the parent proxy. Own the Copy result until the
+    // attribute check or scoped button operation finishes.
+    unsafe {
+        if AXUIElementCopyAttributeValue(proxy, key.as_concrete_TypeRef(), &mut ptr) != 0
+            || ptr.is_null()
+        {
+            return None;
+        }
+        Some(CFType::wrap_under_create_rule(ptr))
+    }
+}
+// A named standard minimize control is a separate capability from a writable
+// AXMinimized value. Never press a generic button or retry a submitted action.
+fn minimize_button(proxy: AXUIElementRef, pid: u32) -> Result<Option<CFType>> {
+    let Some(value) = attribute(proxy, kAXMinimizeButtonAttribute) else {
+        return Ok(None);
+    };
+    let button = value.as_CFTypeRef() as AXUIElementRef;
+    let mut owner = 0;
+    // Verify the type before using the Copy result as an element. Keep the
+    // retained CFType alive through the caller's synchronous action.
+    if unsafe {
+        value.type_of() != AXUIElementGetTypeID()
+            || AXUIElementGetPid(button, &mut owner) != 0
+            || owner as u32 != pid
+            || AXUIElementSetMessagingTimeout(button, 1.) != 0
+    } || !attribute(button, "AXSubrole")
+        .and_then(|v| v.downcast::<CFString>())
+        .is_some_and(|s| s == kAXMinimizeButtonSubrole)
+        || attribute(button, "AXEnabled").as_ref().and_then(boolean) != Some(true)
+    {
+        return Err("Minimize control unavailable");
+    }
+    Ok(Some(value))
+}
+
 impl Operations for Desktop {
     fn ticket(&self, l: &Live) -> Option<Ticket> {
         Some(Ticket(l.element.clone()))
@@ -403,24 +442,11 @@ impl Operations for Desktop {
     }
     fn eligible(&self, l: &Live) -> bool {
         let proxy = l.element.as_CFTypeRef() as AXUIElementRef;
-        let attr = |name: &str| {
-            let mut ptr = ptr::null();
-            let key = CFString::new(name);
-            // Copy returns a retained reference, owned until this check ends.
-            unsafe {
-                if AXUIElementCopyAttributeValue(proxy, key.as_concrete_TypeRef(), &mut ptr) != 0
-                    || ptr.is_null()
-                {
-                    return None;
-                }
-                Some(CFType::wrap_under_create_rule(ptr))
-            }
-        };
         trusted()
-            && attr("AXSubrole")
+            && attribute(proxy, "AXSubrole")
                 .and_then(|v| v.downcast::<CFString>())
                 .is_some_and(|s| s == "AXStandardWindow")
-            && attr("AXModal").as_ref().and_then(boolean) == Some(false)
+            && attribute(proxy, "AXModal").as_ref().and_then(boolean) == Some(false)
     }
 
     fn fixture_owner(&self, pid: u32, path: &str) -> bool {
@@ -612,7 +638,29 @@ impl Operations for Desktop {
             if unsafe { AXUIElementSetMessagingTimeout(proxy, 1.0) } != 0 {
                 return Err(CHANGED);
             }
-            write("AXMinimized", &CFBoolean::from(minimize).as_CFType())?;
+            let button = if minimize {
+                minimize_button(proxy, pid)?
+            } else {
+                None
+            };
+            if let Some(control) = button {
+                let press = CFString::new(kAXPressAction);
+                check()?;
+                if !self.eligible(live) {
+                    return Err("Minimize control unavailable");
+                }
+                if unsafe {
+                    AXUIElementPerformAction(
+                        control.as_CFTypeRef() as AXUIElementRef,
+                        press.as_concrete_TypeRef(),
+                    )
+                } != 0
+                {
+                    return Err("Minimize action declined");
+                }
+            } else {
+                write("AXMinimized", &CFBoolean::from(minimize).as_CFType())?;
+            }
             for _ in 0..20 {
                 std::thread::sleep(Duration::from_millis(45));
                 let observed = current()?;
@@ -624,7 +672,7 @@ impl Operations for Desktop {
                 }
             }
             if minimize || current()?.state != Some(State::Normal) {
-                return Err(FAILED);
+                return Err("Window state change not confirmed");
             }
         }
         if let Some(b) = bounds.filter(|_| !minimize) {

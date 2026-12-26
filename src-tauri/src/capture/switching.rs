@@ -490,6 +490,7 @@ impl Session {
             &mut out,
         );
         if changes.len() != 1 || out.failed != 0 {
+            probe_failure(&out);
             println!("SWITCH_STAGE minimize {} {}", changes.len(), out.failed);
             return Err(CHANGED);
         }
@@ -501,10 +502,31 @@ impl Session {
         println!("SWITCH_STAGE minimized");
         let result = trial.undo(c)?;
         if result.restored != 1 || result.failed != 0 {
+            probe_failure(&result);
             println!("SWITCH_STAGE reverse {} {}", result.restored, result.failed);
             return Err(CHANGED);
         }
         Ok(())
+    }
+}
+
+#[cfg(debug_assertions)]
+fn probe_failure(out: &Outcome) {
+    // Whitelist only fixed, non-identifying stage reasons.
+    for reason in [
+        CHANGED,
+        crate::platform::FAILED,
+        crate::platform::DENIED,
+        "Window attribute is read-only",
+        "Minimize control unavailable",
+        "Minimize action declined",
+        "Window state change not confirmed",
+        "Could not verify undo",
+        "Displays changed. Retry to remap.",
+    ] {
+        if out.rows.iter().any(|r| r.ends_with(reason)) {
+            println!("SWITCH_STAGE {reason}")
+        }
     }
 }
 
