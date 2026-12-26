@@ -499,3 +499,25 @@ pub fn shutdown() {
         }
     }
 }
+
+#[tauri::command]
+pub async fn edit_layout(
+    window: tauri::WebviewWindow,
+    id: Uuid,
+    key: Uuid,
+    edits: Vec<capture::editor::Edit>,
+    name: Option<String>,
+) -> Result<Workspace> {
+    let app = window.app_handle().clone();
+    super::with_db(window, move |db| {
+        let state = RUNS.lock().map_err(|_| "Restore interrupted")?;
+        if state.active.is_some() {
+            return Err("Finish restoration before saving");
+        }
+        let item = capture::editor::save(db, id, key, edits, name)?;
+        drop(state);
+        super::access::changed(&app, db, Some(&item), None);
+        Ok(item)
+    })
+    .await
+}

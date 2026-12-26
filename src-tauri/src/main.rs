@@ -148,6 +148,8 @@ fn main() {
             detection::save_capture,
             detection::load_layout,
             detection::clear_layout,
+            detection::edit_layout,
+            access::layout_draft,
             detection::request_accessibility,
             change_workspace,
             save_preferences,

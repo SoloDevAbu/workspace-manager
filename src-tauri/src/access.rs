@@ -62,6 +62,7 @@ pub struct Access {
     opening: AtomicBool,
     tray: AtomicBool,
     quitting: AtomicBool,
+    draft: AtomicBool,
     recording: AtomicBool,
     paint: AtomicBool,
     reviewed: AtomicBool,
@@ -588,7 +589,30 @@ fn position(x: i32, y: i32, width: u32, height: u32, scale: f64) -> (i32, i32, u
         h,
     )
 }
+#[tauri::command]
+pub fn layout_draft(window: WebviewWindow, active: bool) -> Result<()> {
+    if window.label() != "main" {
+        return Err(BAD);
+    }
+    window
+        .state::<Access>()
+        .draft
+        .store(active, Ordering::Release);
+    Ok(())
+}
+fn protect_draft(app: &AppHandle) -> bool {
+    if !app.state::<Access>().draft.load(Ordering::Acquire) {
+        return false;
+    }
+    show(app);
+    notify(app, "close-editor");
+    true
+}
 fn quit(app: &AppHandle) {
+    if protect_draft(app) {
+        return;
+    }
+
     let state = app.state::<Access>();
     if state.quitting.swap(true, Ordering::AcqRel) {
         return;
@@ -659,6 +683,11 @@ pub fn lifecycle(app: &AppHandle, event: tauri::RunEvent) {
     #[cfg(target_os = "macos")]
     if matches!(event, tauri::RunEvent::Reopen { .. }) {
         show(app)
+    }
+    if let tauri::RunEvent::ExitRequested { ref api, .. } = event {
+        if protect_draft(app) {
+            api.prevent_exit();
+        }
     }
     if matches!(event, tauri::RunEvent::Exit) {
         super::detection::shutdown();

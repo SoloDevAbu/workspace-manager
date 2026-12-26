@@ -229,3 +229,16 @@ export const quickList = (receive: (data: Catalog) => void) =>
   invoke<Catalog>("quick_list", { events: new Channel<Catalog>(receive) });
 export const quickAction = (action: string) =>
   invoke<void>("quick_action", { action });
+
+export type LayoutEdit = import("./detection").Rect & {
+  id: string;
+  display: string;
+};
+export const editLayout = (
+  id: string,
+  key: string,
+  edits: LayoutEdit[],
+  name: string | null = null,
+) => invoke<Workspace>("edit_layout", { id, key, edits, name });
+export const layoutDraft = (active: boolean) =>
+  invoke<void>("layout_draft", { active });

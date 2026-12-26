@@ -29,6 +29,10 @@ func moveFixture() {
         original = first.frame
         try! JSONEncoder().encode(original).write(to: baseline, options: .atomic)
     }
+    if exists("edited") {
+        original.origin.x += 32
+        original.size.width += 24
+    }
     windows[1].isReleasedWhenClosed = false
     windows[1].close()
     first.setFrame(NSRect(x: 220, y: 165, width: 420, height: 290), display: true)

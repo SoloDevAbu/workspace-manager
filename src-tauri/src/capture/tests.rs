@@ -348,3 +348,97 @@ fn saved_desktop_survives_undocking_and_reopening() {
     assert_eq!(original.target(&again.apps[0].windows[0]), Ok(w.bounds));
     assert_eq!(again.displays[1].hint, displays[0].hint);
 }
+
+#[test]
+fn edit_preserves_private_fields_and_rejects_stale_or_invalid_patches() {
+    use super::editor::{save_for, Edit};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("editor.sqlite");
+    let mut db = initialize(&path).unwrap();
+    let mut report = fixture(3);
+    report.apps[0].locator = Some(r"C:\Apps\Editor.exe".into());
+    report.displays[1].hint = Some("a".repeat(64));
+    let mut session = Session::new(report).unwrap();
+    let item = session
+        .save(&mut db, session.token, &[pick(vec![0, 1, 2])], new())
+        .unwrap();
+    let header = item.layout.unwrap();
+    let id = item.id;
+    let key = header.id;
+    db.execute("INSERT INTO resource_lists VALUES(?,?)",params![id.to_string(),r#"[{"kind":"Website","target":"https://example.invalid","directory":"","name":"Docs","enabled":true,"delay":0,"skip":false,"code":false,"new_window":false}]"#]).unwrap();
+    let saved = load(&db, key).unwrap();
+    let windows = &saved.apps[0].windows;
+    let edit = || Edit {
+        id: windows[0].id,
+        display: saved.displays[0].id,
+        x: 62.,
+        y: -20.,
+        width: 820.,
+        height: 430.,
+    };
+    let save = |db: &mut Connection, changes, name| save_for(db, id, key, changes, name, "Windows");
+    for changes in [
+        vec![],
+        vec![edit(), edit()],
+        vec![Edit {
+            id: Uuid::new_v4(),
+            ..edit()
+        }],
+        vec![Edit {
+            id: windows[1].id,
+            ..edit()
+        }],
+        vec![Edit {
+            display: Uuid::new_v4(),
+            ..edit()
+        }],
+        vec![Edit {
+            width: 40.,
+            ..edit()
+        }],
+        vec![Edit {
+            height: f64::NAN,
+            ..edit()
+        }],
+        vec![Edit { x: -1., ..edit() }],
+    ] {
+        assert!(save(&mut db, changes, None).is_err());
+    }
+    let hostile = serde_json::json!({"id":windows[0].id,"display":saved.displays[0].id,"x":60,"y":0,"width":400,"height":200,"locator":"ignore"});
+    assert!(serde_json::from_value::<Edit>(hostile).is_err());
+    let copy = save(&mut db, vec![edit()], Some("Copy".into())).unwrap();
+    assert_eq!(copy.resources, 1);
+    assert_eq!(
+        crate::resources::read(&db, copy.id).unwrap(),
+        crate::resources::read(&db, id).unwrap()
+    );
+    assert_eq!(
+        load(&db, key).unwrap().apps[0].windows[0].bounds,
+        windows[0].bounds
+    );
+    db.execute_batch(
+        "CREATE TEMP TRIGGER fail BEFORE INSERT ON layouts BEGIN SELECT RAISE(ABORT,'fail'); END;",
+    )
+    .unwrap();
+    assert!(save(&mut db, vec![edit()], None).is_err());
+    assert!(load(&db, key).is_ok());
+    db.execute_batch("DROP TRIGGER fail").unwrap();
+    let updated = save(&mut db, vec![edit()], None).unwrap();
+    assert!(updated.modified > item.modified);
+    assert_eq!(updated.resources, 1);
+    assert_eq!(updated.layout.as_ref().unwrap().captured, header.captured);
+    assert!(save(&mut db, vec![edit()], None).is_err());
+    assert!(load(&db, key).is_err());
+    drop(db);
+    let db = initialize(&path).unwrap();
+    for k in [updated.layout.unwrap().id, copy.layout.unwrap().id] {
+        let loaded = restore::read_for(&db, k, "Windows").unwrap().layout;
+        let w = &loaded.apps[0].windows[0];
+        assert_eq!(w.instance, windows[0].instance);
+        assert_eq!(w.dpi, windows[0].dpi);
+        assert_eq!(w.bounds.unwrap().y, -20.);
+        assert_eq!(w.display, Some(saved.displays[0].id));
+        assert_eq!(loaded.displays[1].hint, saved.displays[1].hint);
+        assert_eq!(loaded.apps[0].windows[2].bounds, windows[2].bounds);
+    }
+}
