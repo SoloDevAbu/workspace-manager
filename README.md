@@ -88,3 +88,19 @@ Open a workspace with a captured arrangement, then choose **Edit layout**. The c
 Windows without geometry and minimized, maximized, fullscreen or unknown states are read-only. Capture them in the normal state to edit their rectangles. Monitor overrides in workspace details still apply only to a single restore.
 
 ![Dark editor with synthetic windows](docs/screenshots/editor-dark.png)
+
+## Switching and undo
+
+Restore a workspace from a card, shortcut, the quick switcher or the tray. The dashboard marks the active workspace and identifies partial results. **Switch to Previous Workspace** runs the previous destination normally, including any required launch reviews. **Undo Last Switch** reverses verified window changes only. Apps, files, sites and unsaved edits stay open. Both actions are available from the dashboard, palette and tray when applicable. Assign shortcuts in Settings.
+
+Under **Settings → Workspace switching**, choose global defaults or select a destination to override them. **Use defaults** removes the override.
+
+- Other windows stay as they are by default.
+- **Previous** minimizes unchanged, verified windows from apps exclusive to the last workspace.
+- **Others** additionally allows unrelated eligible single windows to be minimized. Exclude apps across both policies with comma-separated executable names on Windows or bundle IDs on macOS.
+- Shared running apps normally use the destination layout. Select **Keep shared apps in place** to leave their windows where they are. The app never identifies a document by its title.
+- Shared files, URLs and directories already dispatched for the active workspace are reused by default. Enable reopening to request a fresh launch review, for example after closing a document manually.
+
+Undo requires the same displays and unchanged window state. Reconnect a missing monitor before trying again. Manual moves, closed windows and access changes can prevent reversal. Quitting clears the active and previous assignments and the single undo record.
+
+![Switching policies with synthetic workspace names](docs/screenshots/switch-rules.png)

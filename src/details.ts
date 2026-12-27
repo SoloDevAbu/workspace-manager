@@ -2,3 +2,4 @@
 export { RunningApps } from "./RunningApps";
 export { WorkspaceDialog } from "./WorkspaceDialog";
 export { Capture } from "./Capture";
+export { default as Controls } from "./Controls";

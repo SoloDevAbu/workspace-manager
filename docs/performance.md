@@ -173,3 +173,18 @@ The 500-window case drops frames. With two browser workers alongside native comp
 ## Phase 8.1 audit
 
 See the [audit measurements](audit-8.1.md) for the repeated Phase 8 comparison, the separate distinct-rectangle case, heap and lifecycle measurements and all five unchanged asset ceilings. The [diagnostic commands](testing.md#phase-81-diagnostics) use the current production build.
+
+## Phase 9 switching
+
+The production build measured 82,525 main, 77,552 quick, 93,772 non-editor, 9,098 deferred editor and 102,870 total gzipped JS + CSS bytes. Compared to [Phase 8.1](audit-8.1.md) the changes are +590, −165, +442, +2 and +444 bytes. All five limits are unchanged. An initial separate settings chunk measured 94,539 outside the editor and 103,636 overall before the extra fixture exercise. Controls now share the deferred details chunk and quick styles share the common sheet. This trades a slightly larger main stylesheet and details download for less duplicate compression overhead. Recheck the 228-byte non-editor margin before future changes.
+
+Use `cargo test --locked --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol --lib switching_scale -- --nocapture --test-threads=1`. Each Linux debug size uses 11 fresh sessions, five windows per synthetic app and half the apps shared. Switch time starts with recording destination matches and includes policy filtering, fake minimization, verification and session commit. Undo includes lookup, identity checks and simulated placement. The fake scans an in-memory window vector. These measurements complement the existing reciprocal matching and monitor benchmarks. They exclude IPC, native discovery, external application startup and real OS movement. There is no previous switching-only baseline.
+
+| Windows | Switch median / max ms | Undo median / max ms |
+| ---: | ---: | ---: |
+| 10 | 0.020 / 0.365 | 0.005 / 0.020 |
+| 50 | 0.117 / 0.445 | 0.035 / 0.050 |
+| 100 | 0.247 / 2.391 | 0.098 / 0.481 |
+| 500 | 4.824 / 7.188 | 2.578 / 5.633 |
+
+The shared cloud host showed scheduling outliers. An earlier run immediately after a large binary link reached 468.252 ms for one 500-window sample. Treat these as descriptive measurements, not latency guarantees. The two-worker Chromium regression run measured median input-to-selection of 2.3 ms at 100 and 2.4 ms at 1,000 workspaces.

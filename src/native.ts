@@ -157,7 +157,19 @@ export const loadLayout = (key: string) =>
 export const clearLayout = (id: string, key: string) =>
   invoke<Workspace>("clear_layout", { id, key });
 
+export type SwitchView = {
+  active: string | null;
+  previous: string | null;
+  partial: boolean;
+  undo: boolean;
+};
+export type Policy = {
+  mode: "Leave" | "Previous" | "Others";
+  keep: boolean;
+  repeat: boolean;
+};
 export type Outcome = {
+  session?: SwitchView;
   review?: boolean;
   rows: string[];
   failed: number;
@@ -171,8 +183,10 @@ export const restoreLayout = (
   run = crypto.randomUUID(),
   mapping?: Mapping,
   workspace?: string,
+  undo = false,
 ) =>
   invoke<Outcome>("restore_layout", {
+    undo,
     key,
     allow: allow ?? null,
     run,
@@ -202,7 +216,16 @@ export const chooseResource = (kind: string) =>
   invoke<string | null>("choose_resource", { kind });
 
 export type Access = {
-  config: { keys: Record<string, string>; tray: boolean };
+  session?: SwitchView;
+  config: {
+    keys: Record<string, string>;
+    tray: boolean;
+    switching?: {
+      global: Policy;
+      overrides: Record<string, Policy>;
+      exclude: string;
+    };
+  };
   failed: string[];
   tray_available: boolean;
 };
@@ -211,6 +234,7 @@ export type Entry = Pick<
   "name" | "icon" | "color" | "id" | "favorite"
 > & { ready: boolean };
 export type Catalog = {
+  session?: SwitchView;
   probe?: boolean;
   items: Entry[];
   theme: string;

@@ -375,9 +375,80 @@ fn public_windows(scan: &mut Scan, fallback: &HashSet<u32>) {
 use objc2_app_kit::{NSRunningApplication, NSWorkspaceOpenConfiguration};
 use objc2_foundation::{NSBundle, NSURL};
 use std::path::Path;
-pub struct Desktop(Vec<Display>);
+pub struct Desktop(Vec<Display>, Vec<String>);
+
+// Only retained AX window proxies are stored. Transfer ownership between
+// serialized workers, never access an element concurrently or offload AppKit.
+#[derive(Clone, PartialEq)]
+pub struct Ticket(CFType);
+unsafe impl Send for Ticket {}
+
+fn attribute(proxy: AXUIElementRef, name: &str) -> Option<CFType> {
+    let mut ptr = ptr::null();
+    let key = CFString::new(name);
+    // The caller holds the parent proxy. Own the Copy result until the
+    // attribute check or scoped button operation finishes.
+    unsafe {
+        if AXUIElementCopyAttributeValue(proxy, key.as_concrete_TypeRef(), &mut ptr) != 0
+            || ptr.is_null()
+        {
+            return None;
+        }
+        Some(CFType::wrap_under_create_rule(ptr))
+    }
+}
+// A named standard minimize control is a separate capability from a writable
+// AXMinimized value. Never press a generic button or retry a submitted action.
+fn minimize_button(proxy: AXUIElementRef, pid: u32) -> Result<Option<CFType>> {
+    let Some(value) = attribute(proxy, kAXMinimizeButtonAttribute) else {
+        return Ok(None);
+    };
+    let button = value.as_CFTypeRef() as AXUIElementRef;
+    let mut owner = 0;
+    // Verify the type before using the Copy result as an element. Keep the
+    // retained CFType alive through the caller's synchronous action.
+    if unsafe {
+        value.type_of() != AXUIElementGetTypeID()
+            || AXUIElementGetPid(button, &mut owner) != 0
+            || owner as u32 != pid
+            || AXUIElementSetMessagingTimeout(button, 1.) != 0
+    } || !attribute(button, "AXSubrole")
+        .and_then(|v| v.downcast::<CFString>())
+        .is_some_and(|s| s == kAXMinimizeButtonSubrole)
+        || attribute(button, "AXEnabled").as_ref().and_then(boolean) != Some(true)
+    {
+        return Err("Minimize control unavailable");
+    }
+    Ok(Some(value))
+}
 
 impl Operations for Desktop {
+    fn ticket(&self, l: &Live) -> Option<Ticket> {
+        Some(Ticket(l.element.clone()))
+    }
+    fn others(&self, _stop: &dyn Fn() -> bool) -> Vec<String> {
+        self.1.clone()
+    }
+    fn observe(&self, key: &str, l: &Live) -> Result<Window> {
+        if !self.running(key)?.contains(&l.window.pid) {
+            return Err(CHANGED);
+        }
+        read_window(
+            l.element.as_CFTypeRef() as AXUIElementRef,
+            l.window.pid,
+            &attributes(false),
+        )
+        .map_err(|_| CHANGED)
+    }
+    fn eligible(&self, l: &Live) -> bool {
+        let proxy = l.element.as_CFTypeRef() as AXUIElementRef;
+        trusted()
+            && attribute(proxy, "AXSubrole")
+                .and_then(|v| v.downcast::<CFString>())
+                .is_some_and(|s| s == "AXStandardWindow")
+            && attribute(proxy, "AXModal").as_ref().and_then(boolean) == Some(false)
+    }
+
     fn fixture_owner(&self, pid: u32, path: &str) -> bool {
         NSRunningApplication::runningApplicationWithProcessIdentifier(pid as i32)
             .and_then(|a| a.bundleURL())
@@ -392,7 +463,14 @@ impl Operations for Desktop {
         if !trusted() {
             return Err(DENIED);
         }
-        Ok(Self(scan.report.displays))
+        Ok(Self(
+            scan.report.displays,
+            scan.report
+                .apps
+                .into_iter()
+                .filter_map(|a| a.identity)
+                .collect(),
+        ))
     }
     fn displays(&self) -> &[Display] {
         &self.0
@@ -550,12 +628,66 @@ impl Operations for Desktop {
             Ok(())
         };
         let minimize = state == &Some(State::Minimized);
-        if !minimize && bounds.is_some() {
+        if !minimize && bounds.is_some() && now.state != Some(State::Minimized) {
             writable("AXPosition")?;
             writable("AXSize")?;
         }
         if minimize || now.state == Some(State::Minimized) {
-            write("AXMinimized", &CFBoolean::from(minimize).as_CFType())?;
+            // AppKit may not return until a Dock transition completes. Only
+            // this selected proxy gets a longer bound. Never replay a write.
+            if unsafe { AXUIElementSetMessagingTimeout(proxy, 1.0) } != 0 {
+                return Err(CHANGED);
+            }
+            let button = if minimize {
+                minimize_button(proxy, pid)?
+            } else {
+                None
+            };
+            if let Some(control) = button {
+                let press = CFString::new(kAXPressAction);
+                check()?;
+                if !self.eligible(live) {
+                    return Err("Minimize control unavailable");
+                }
+                // A Dock animation can consume the reply deadline even
+                // though the action completed. Only readback proves success.
+                let _ack = unsafe {
+                    AXUIElementPerformAction(
+                        control.as_CFTypeRef() as AXUIElementRef,
+                        press.as_concrete_TypeRef(),
+                    )
+                };
+            } else {
+                // A failed preflight must still stop immediately. Only a
+                // submitted write with a missing acknowledgement is uncertain.
+                match write("AXMinimized", &CFBoolean::from(minimize).as_CFType()) {
+                    Ok(()) | Err(FAILED) => {}
+                    Err(e) => return Err(e),
+                }
+            }
+            let start = Instant::now();
+            while start.elapsed() < Duration::from_secs(2) {
+                std::thread::sleep(Duration::from_millis(45));
+                check()?;
+                let observed = match read_window(proxy, pid, &keys) {
+                    Ok(w) => w,
+                    Err(Issue::Timeout) => continue,
+                    Err(_) => return Err(CHANGED),
+                };
+                if reached(&observed, bounds, state) {
+                    return Ok(());
+                }
+                if !minimize && observed.state == Some(State::Normal) {
+                    break;
+                }
+            }
+            if minimize || current()?.state != Some(State::Normal) {
+                return Err("Window state change not confirmed");
+            }
+            if bounds.is_some() {
+                writable("AXPosition")?;
+                writable("AXSize")?;
+            }
         }
         if let Some(b) = bounds.filter(|_| !minimize) {
             let p = CGPoint::new(b.x, b.y);
@@ -673,4 +805,11 @@ pub fn open_resource(
         );
     }
     Ok("Open requested")
+}
+
+#[cfg(test)]
+impl Ticket {
+    pub(super) fn synthetic(n: usize) -> Self {
+        Self(CFNumber::from(n as i64).as_CFType())
+    }
 }

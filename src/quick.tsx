@@ -10,7 +10,6 @@ import {
 } from "./native";
 import { Badge } from "./Badge";
 import "./style.css";
-import "./quick.css";
 
 type Row = { id: string; label: string; item?: Entry; recent?: boolean };
 const commands: Row[] = [
@@ -19,7 +18,7 @@ const commands: Row[] = [
   { id: "running", label: "Open Running Apps" },
   { id: "settings", label: "Open Settings" },
 ];
-function index({ items, recent }: Catalog) {
+function index({ items, recent, session }: Catalog) {
   const rows: Row[] = [],
     edit: Row[] = [];
   const rank = (w: Entry) =>
@@ -36,6 +35,9 @@ function index({ items, recent }: Catalog) {
       });
     edit.push({ id: "edit:" + item.id, label: "Edit " + item.name, item });
   }
+  if (session?.previous)
+    rows.push({ id: "previous", label: "Switch to Previous Workspace" });
+  if (session?.undo) rows.push({ id: "undo", label: "Undo Last Switch" });
   return rows.concat(commands, edit).map((r) => ({
     ...r,
     match: (
@@ -191,7 +193,13 @@ function Quick() {
                     {id === item?.id && item.favorite && (
                       <Star aria-label="Favorite" />
                     )}
-                    {recent && <small>Recent</small>}
+                    {data?.session?.active === id ? (
+                      <small>
+                        {data.session.partial ? "Partial" : "Active"}
+                      </small>
+                    ) : (
+                      recent && <small>Recent</small>
+                    )}
                     {data.keys[id] && <kbd>{data.keys[id]}</kbd>}
                   </div>
                 );

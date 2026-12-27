@@ -27,7 +27,7 @@ import {
 } from "./model";
 import { health, savePreferences, changeWorkspace, smoke } from "./native";
 import type { Modal } from "./WorkspaceDialog";
-import { Restore } from "./Restore";
+import { Restore, Switched } from "./Restore";
 import { lazy, Suspense, useEffectEvent } from "react";
 import { connect, quickAction, type Access } from "./native";
 const details = () => import("./details");
@@ -37,7 +37,7 @@ const RunningApps = lazy(async () => ({
 const Capture = lazy(async () => ({
   default: (await details()).Capture,
 }));
-const Controls = lazy(() => import("./Controls"));
+const Controls = lazy(async () => ({ default: (await details()).Controls }));
 const WorkspaceDialog = lazy(async () => ({
   default: (await details()).WorkspaceDialog,
 }));
@@ -87,6 +87,7 @@ const labels = {
   Modified: "Last modified",
 };
 function Shell({ initial }: { initial: State }) {
+  const [session, switched] = useState<Access["session"]>();
   const [access, setAccess] = useState<Access>();
   const [items, setItems] = useState(initial.items);
   const [prefs, setPrefs] = useState(initial.prefs);
@@ -162,14 +163,24 @@ function Shell({ initial }: { initial: State }) {
         const item = await changeWorkspace(action);
         setItems((current) => update(current, action, item));
         if (action.kind === "delete")
+          switched((v) =>
+            v?.active === action.id
+              ? undefined
+              : v?.previous === action.id
+                ? { ...v, previous: null }
+                : v,
+          );
+        if (action.kind === "delete")
           setAccess((old) => {
             if (!old) return old;
             const keys = { ...old.config.keys };
             delete keys[action.id];
+            const switching = structuredClone(old.config.switching);
+            if (switching) delete switching.overrides[action.id];
             return {
               ...old,
               failed: old.failed.filter((a) => a !== action.id),
-              config: { ...old.config, keys },
+              config: { ...old.config, keys, switching },
             };
           });
         open(undefined);
@@ -240,7 +251,8 @@ function Shell({ initial }: { initial: State }) {
   );
 
   const [active, activate] = useState<Workspace>();
-  const handle = useEffectEvent((action: string) => {
+  const [undo, reverse] = useState(false);
+  function dispatch(action: string) {
     if (action === "close-editor") {
       window.dispatchEvent(new Event("editor-close"));
       return;
@@ -267,9 +279,17 @@ function Shell({ initial }: { initial: State }) {
       navigate("All Workspaces");
       dialog({ mode: "Create" });
     } else {
-      const item = items.find((w) => w.id === action.replace(/^edit:/, ""));
+      const isUndo = action === "undo";
+      const id = isUndo
+        ? session?.undo && session.active
+        : action === "previous"
+          ? session?.previous
+          : action.replace(/^edit:/, "");
+      const item = items.find((w) => w.id === id);
+      reverse(isUndo);
       if (item && action.startsWith("edit:")) dialog({ mode: "Edit", item });
-      else if (item && (item.resources || item.layout)) activate(item);
+      else if (item && (isUndo || item.resources || item.layout))
+        activate(item);
       else
         tell(
           action === "unavailable"
@@ -277,12 +297,14 @@ function Shell({ initial }: { initial: State }) {
             : "Workspace unavailable or empty",
         );
     }
-  });
+  }
+  const handle = useEffectEvent(dispatch);
   useEffect(() => {
     if (supported && (!initial.smoke || initial.probe))
       void connect((a) => handle(a))
         .then((access) => {
           setAccess(access);
+          switched(access.session);
           if (initial.probe) void smoke(initial);
         })
         .catch(() => tell("Desktop shortcuts unavailable"));
@@ -348,7 +370,7 @@ function Shell({ initial }: { initial: State }) {
     </div>
   );
   return (
-    <>
+    <Switched value={switched}>
       <aside>
         <header>
           <Layers3 />
@@ -436,6 +458,20 @@ function Shell({ initial }: { initial: State }) {
               </section>
             ) : (
               <>
+                {(session?.previous || session?.undo) && (
+                  <div className="keys">
+                    {session.previous && (
+                      <button onClick={() => dispatch("previous")}>
+                        Switch to Previous Workspace
+                      </button>
+                    )}
+                    {session.undo && (
+                      <button onClick={() => dispatch("undo")}>
+                        Undo Last Switch
+                      </button>
+                    )}
+                  </div>
+                )}
                 <div className="toolbar">
                   <label className="search">
                     <Search />
@@ -488,6 +524,13 @@ function Shell({ initial }: { initial: State }) {
                       <WorkspaceCard
                         key={w.id}
                         w={w}
+                        status={
+                          w.id === session?.active
+                            ? session.partial
+                              ? "Partial"
+                              : "Active"
+                            : ""
+                        }
                         sort={prefs.sort}
                         busy={busy}
                         expanded={menu?.item.id === w.id}
@@ -548,7 +591,11 @@ function Shell({ initial }: { initial: State }) {
         </Suspense>
       )}
       {active && (
-        <Restore item={active} automatic={() => activate(undefined)} />
+        <Restore
+          undo={undo}
+          item={active}
+          automatic={() => activate(undefined)}
+        />
       )}
       {modal && (
         <Suspense fallback={<p role="status">Loading…</p>}>
@@ -569,6 +616,6 @@ function Shell({ initial }: { initial: State }) {
           {notice}
         </div>
       )}
-    </>
+    </Switched>
   );
 }

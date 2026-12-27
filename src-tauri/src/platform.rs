@@ -239,6 +239,14 @@ pub use macos::Desktop;
 #[cfg(windows)]
 pub use windows::Desktop;
 
+#[cfg(target_os = "macos")]
+pub use macos::Ticket;
+#[cfg(windows)]
+pub use windows::Ticket;
+#[cfg(not(any(windows, target_os = "macos")))]
+#[derive(Clone, PartialEq)]
+pub struct Ticket(pub usize);
+
 pub struct Live {
     pub window: Window,
     #[cfg(windows)]
@@ -272,6 +280,18 @@ pub const TIMEOUT: &str = "Timed out waiting for a window";
 
 pub trait Operations: Sized {
     fn refresh_inventory(&self) {}
+    fn ticket(&self, _live: &Live) -> Option<Ticket> {
+        None
+    }
+    fn observe(&self, _key: &str, _live: &Live) -> Result<Window> {
+        Err(CHANGED)
+    }
+    fn eligible(&self, _live: &Live) -> bool {
+        false
+    }
+    fn others(&self, _stop: &dyn Fn() -> bool) -> Vec<String> {
+        vec![]
+    }
     fn fixture_owner(&self, _pid: u32, _path: &str) -> bool {
         false
     }
@@ -377,4 +397,27 @@ pub fn app_key(r: &crate::resources::Resource) -> Option<String> {
     {
         Some(r.target.clone())
     }
+}
+
+// Never passed to a native adapter. The fake uses stable numeric test identities.
+#[cfg(test)]
+pub(crate) fn synthetic(window: Window) -> Live {
+    #[cfg(target_os = "macos")]
+    use core_foundation::base::TCFType;
+    Live {
+        window,
+        #[cfg(windows)]
+        handle: std::ptr::null_mut(),
+        #[cfg(target_os = "macos")]
+        element: core_foundation::number::CFNumber::from(0i32).as_CFType(),
+    }
+}
+#[cfg(test)]
+pub(crate) fn synthetic_ticket(n: usize) -> Ticket {
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        Ticket::synthetic(n)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    Ticket(n)
 }

@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { createContext, useContext, useRef, useState } from "react";
 import {
   cancelRestore,
   restoreLayout,
@@ -9,12 +9,17 @@ import {
 import { count } from "./model";
 import type { Workspace } from "./model";
 
+export const Switched = createContext((view: Outcome["session"]) => {
+  void view;
+});
 export function Restore({
+  undo,
   item,
   mapping,
   automatic,
 }: {
   item: Workspace;
+  undo?: boolean;
   automatic?: () => void;
   mapping?: Mapping | undefined;
 }) {
@@ -24,8 +29,9 @@ export function Restore({
   const [stopping, stop] = useState(false);
   const [error, warn] = useState("");
   const operation = useRef<ReturnType<typeof crypto.randomUUID>>(undefined);
+  const switched = useContext(Switched);
   const key = item.layout?.id;
-  if ((!key && !item.resources) || !nativeDesktop()) return null;
+  if ((!undo && !key && !item.resources) || !nativeDesktop()) return null;
   async function run(allow?: string) {
     show(true);
     stop(false);
@@ -33,15 +39,16 @@ export function Restore({
     set(undefined);
     try {
       operation.current = crypto.randomUUID();
-      set(
-        await restoreLayout(
-          key ?? null,
-          allow,
-          operation.current,
-          mapping,
-          item.resources ? item.id : undefined,
-        ),
+      const next = await restoreLayout(
+        undo ? null : (key ?? null),
+        allow,
+        operation.current,
+        mapping,
+        !undo && item.resources ? item.id : undefined,
+        undo,
       );
+      set(next);
+      if (next.session && !next.review) switched(next.session);
     } catch (e) {
       warn(typeof e === "string" ? e : "Restore failed");
     }
@@ -70,7 +77,7 @@ export function Restore({
       {active && (
         <dialog
           className="restore"
-          aria-label="Restore workspace"
+          aria-label={undo ? "Undo Last Switch" : "Restore workspace"}
           ref={(el) => {
             dialog.current = el;
             if (el && !el.open) {
@@ -84,20 +91,26 @@ export function Restore({
             close();
           }}
         >
-          <h2>{item.name}</h2>
+          <h2>{undo ? "Undo Last Switch" : item.name}</h2>
           <p role="status">
             {error ||
-              (result
-                ? result.review
-                  ? "Review launch sequence"
-                  : result.failed
-                    ? "Restore incomplete"
-                    : "Restore complete"
-                : stopping
-                  ? "Cancelling…"
-                  : item.resources
-                    ? "Restoring workspace…"
-                    : "Restoring windows…")}
+              (undo && !stopping
+                ? result
+                  ? result.failed
+                    ? "Undo incomplete"
+                    : "Undo complete"
+                  : "Undoing…"
+                : result
+                  ? result.review
+                    ? "Review launch sequence"
+                    : result.failed
+                      ? "Restore incomplete"
+                      : "Restore complete"
+                  : stopping
+                    ? "Cancelling…"
+                    : item.resources
+                      ? "Restoring workspace…"
+                      : "Restoring windows…")}
           </p>
           {result && (
             <>
@@ -124,7 +137,9 @@ export function Restore({
             <button type="button" disabled={!done && stopping} onClick={close}>
               {done ? "Done" : "Cancel"}
             </button>
-            {(result?.review || !!result?.failed || error) && (
+            {(result?.review ||
+              (!!result?.failed && (!undo || result.session?.undo)) ||
+              error) && (
               <button
                 type="button"
                 className="primary"

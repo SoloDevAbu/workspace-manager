@@ -1,8 +1,8 @@
 //! A restore owns one immutable snapshot and one worker-local platform session.
 use super::*;
 use crate::platform::{
-    close, reached, Desktop, Display, Live, Operations, Scan, Window, BLOCKED, CANCELLED, DENIED,
-    TIMEOUT, UNSUPPORTED,
+    close, reached, Display, Live, Operations, Window, BLOCKED, CANCELLED, DENIED, TIMEOUT,
+    UNSUPPORTED,
 };
 use std::sync::Mutex;
 const INVALID_LAYOUT: &str = "Invalid or incompatible saved layout";
@@ -15,6 +15,7 @@ pub struct Snapshot {
     key: Uuid,
     pub(super) layout: Layout,
     paths: Paths,
+    pub keep: HashSet<String>,
     // Transient ownership of launches submitted before snapshot placement.
     pub requested: HashSet<String>,
 }
@@ -165,6 +166,7 @@ pub(super) fn read_for(db: &Connection, key: Uuid, os: &str) -> Result<(Snapshot
             layout,
             paths,
             requested: HashSet::new(),
+            keep: HashSet::new(),
         },
         private,
     ))
@@ -316,6 +318,9 @@ fn ranked(saved: &[Placement], live: &[&Window]) -> Vec<Option<usize>> {
 #[derive(Serialize, Default)]
 pub struct Outcome {
     #[serde(skip)]
+    pub trace: switching::Trace,
+    pub session: switching::View,
+    #[serde(skip)]
     pub activated: bool,
     #[serde(skip)]
     pub placement: Duration,
@@ -340,21 +345,14 @@ struct Approval {
 }
 static APPROVAL: Mutex<Option<Approval>> = Mutex::new(None);
 
+pub fn discard_approval() -> Result<()> {
+    *APPROVAL.lock().map_err(|_| BLOCKED)? = None;
+    Ok(())
+}
+
 pub fn execute(
     snapshot: Snapshot,
-    scan: Scan,
-    allow: Option<Uuid>,
-    fixture: Option<&str>,
-    stop: &dyn Fn() -> bool,
-    mapping: Option<monitors::Overrides>,
-    inventory: &dyn Fn() -> Result<Vec<Display>>,
-) -> Result<Outcome> {
-    let desktop = Desktop::start(scan)?;
-    run(snapshot, desktop, allow, fixture, stop, mapping, inventory)
-}
-fn run(
-    snapshot: Snapshot,
-    desktop: impl Operations,
+    desktop: &impl Operations,
     allow: Option<Uuid>,
     fixture: Option<&str>,
     stop: &dyn Fn() -> bool,
@@ -402,6 +400,7 @@ fn run(
                 return Err(BLOCKED);
             }
         }
+        out.trace.keys.insert(key.to_string());
         let allowed = prior.as_ref().is_some_and(|p| p.targets.contains(key));
         let pids = match desktop.running(key) {
             Ok(v) => v,
@@ -411,6 +410,11 @@ fn run(
             }
         };
         let missing = pids.is_empty();
+        if !missing && snapshot.keep.contains(key) {
+            out.activated = true;
+            out.rows.push(format!("{name} · Shared app kept in place"));
+            continue;
+        }
         let requested = snapshot.requested.contains(key);
         if missing && !allowed && !requested {
             pending.insert(key.to_string());
@@ -435,7 +439,7 @@ fn run(
             if current.is_empty() {
                 desktop.refresh_inventory();
                 wait_for(
-                    &desktop,
+                    desktop,
                     key,
                     a.windows.is_empty(),
                     stop,
@@ -451,7 +455,7 @@ fn run(
             }
             desktop.launch(key, fixture, stop).and_then(|_| {
                 wait_for(
-                    &desktop,
+                    desktop,
                     key,
                     a.windows.is_empty(),
                     stop,
@@ -520,9 +524,17 @@ fn run(
                         return Err(CANCELLED);
                     }
                 }
+                let ticket = desktop.ticket(actual);
                 let placed = desktop.place(key, actual, b, &w.state, stop);
                 out.placement += start.elapsed();
                 placed?;
+                if !out
+                    .trace
+                    .record(desktop, key, actual, ticket, b, &w.state, same)
+                    && !same
+                {
+                    out.rows.push(format!("{label} · Undo unavailable"));
+                }
                 Ok(if same { "Already in place" } else { "Restored" })
             });
             match result {
@@ -726,6 +738,7 @@ mod tests {
             key: Uuid::new_v4(),
             paths: Paths::new(),
             requested: HashSet::new(),
+            keep: HashSet::new(),
             layout: Layout {
                 os: "macOS".into(),
                 units: "pt".into(),
@@ -746,7 +759,7 @@ mod tests {
     }
     struct Fake;
     impl Operations for Fake {
-        fn start(_: Scan) -> Result<Self> {
+        fn start(_: crate::platform::Scan) -> Result<Self> {
             Ok(Self)
         }
         fn displays(&self) -> &[Display] {
@@ -782,6 +795,13 @@ mod tests {
         }
     }
     fn requested_resources_respect_revocation_and_cancellation() {
+        let mut shared = snapshot();
+        shared.layout.apps.truncate(1);
+        shared.layout.apps[0].windows = data(2).0;
+        shared.keep.insert("org.existing".into());
+        let out = execute(shared, &Fake, None, None, &|| false, None, &|| Ok(vec![])).unwrap();
+        assert!(out.activated);
+        assert_eq!((out.failed, out.restored, out.launched), (0, 0, 0));
         assert!(matches!(
             wait_for(
                 &Fake,
@@ -800,9 +820,9 @@ mod tests {
         requested.requested.insert("org.revoked".into());
         requested.requested.insert("org.missing".into());
         let calls = std::cell::Cell::new(0);
-        let partial = run(
+        let partial = execute(
             requested,
-            Fake,
+            &Fake,
             None,
             None,
             &|| {
@@ -821,13 +841,13 @@ mod tests {
     #[test]
     fn permissions_retry_and_cancellation() {
         requested_resources_respect_revocation_and_cancellation();
-        let old = run(snapshot(), Fake, None, None, &|| false, None, &|| {
+        let old = execute(snapshot(), &Fake, None, None, &|| false, None, &|| {
             Ok(vec![])
         })
         .unwrap();
-        let stale = run(
+        let stale = execute(
             snapshot(),
-            Fake,
+            &Fake,
             old.confirm,
             None,
             &|| false,
@@ -839,12 +859,12 @@ mod tests {
         assert!(!stale.rows.iter().any(|r| r.contains(BLOCKED)));
         let s = snapshot();
         let k = s.key;
-        let out = run(s, Fake, None, None, &|| false, None, &|| Ok(vec![])).unwrap();
+        let out = execute(s, &Fake, None, None, &|| false, None, &|| Ok(vec![])).unwrap();
         assert_eq!(out.failed, 2);
         assert!(out.confirm.is_some());
         let mut again = snapshot();
         again.key = k;
-        let next = run(again, Fake, out.confirm, None, &|| false, None, &|| {
+        let next = execute(again, &Fake, out.confirm, None, &|| false, None, &|| {
             Ok(vec![])
         })
         .unwrap();
@@ -863,7 +883,10 @@ mod tests {
             ),
             Err(crate::platform::DENIED)
         ));
-        let stopped = run(snapshot(), Fake, None, None, &|| true, None, &|| Ok(vec![])).unwrap();
+        let stopped = execute(snapshot(), &Fake, None, None, &|| true, None, &|| {
+            Ok(vec![])
+        })
+        .unwrap();
         assert_eq!(stopped.rows.len(), 1);
         assert!(matches!(
             wait_for(

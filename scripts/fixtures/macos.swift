@@ -14,9 +14,17 @@ let windows = [60, 440].map { x in
              styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
 }
 let first = windows[0]
+// Advertise the complete standard-window state surface to Accessibility.
+first.collectionBehavior = [.fullScreenPrimary]
 first.isRestorable = false
 first.title = "Detection fixture"
 first.orderFrontRegardless()
+// Independent AppKit signals for diagnosing AX state propagation on hosted Macs.
+let notifications = NotificationCenter.default
+let minimized = notifications.addObserver(forName: NSWindow.didMiniaturizeNotification,
+                                         object: first, queue: .main) { _ in mark("mini") }
+let expanded = notifications.addObserver(forName: NSWindow.didDeminiaturizeNotification,
+                                        object: first, queue: .main) { _ in mark("unmini") }
 // Compare every relaunch to the actual pre-move frame of the captured
 // window, independent of any fresh AppKit placement in a new process.
 var original = first.frame

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { saveAccess, recording, type Access } from "./native";
+import { saveAccess, recording, type Policy, type Access } from "./native";
 import type { Workspace } from "./model";
 export default function Controls({
   access,
@@ -15,7 +15,20 @@ export default function Controls({
   const [busy, lock] = useState(false);
   const [error, warn] = useState("");
   const { config, failed, tray_available } = access;
+  const [scope, choose] = useState("");
+  const switching = config.switching;
+  const policy = switching && (switching.overrides[scope] ?? switching.global);
+  function change(patch?: Partial<Policy>) {
+    if (!switching || !policy) return;
+    const next = structuredClone(switching);
+    if (!scope) Object.assign(next.global, patch);
+    else if (patch) next.overrides[scope] = { ...policy, ...patch };
+    else delete next.overrides[scope];
+    void save({ ...config, switching: next });
+  }
   const actions = [
+    ["previous", "Switch to Previous Workspace"],
+    ["undo", "Undo Last Switch"],
     ["switch", "Quick switcher"],
     ["toggle", "Show or hide Workspace Manager"],
     ["capture", "Capture current desktop"],
@@ -123,6 +136,90 @@ export default function Controls({
           {config.keys[id]} unavailable · Select a different shortcut
         </p>
       ))}
+      {switching && policy && (
+        <>
+          <h2>Workspace switching</h2>
+          <p>Set defaults or choose a destination to override them.</p>
+          <div className="keys">
+            <select
+              aria-label="Switching rules for"
+              disabled={busy}
+              value={scope}
+              onChange={(e) => choose(e.target.value)}
+            >
+              <option value="">Global defaults</option>
+              {items.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.name}
+                </option>
+              ))}
+            </select>
+            <select
+              disabled={busy}
+              aria-label="Minimize windows"
+              value={policy.mode}
+              onChange={(e) =>
+                change({ mode: e.target.value as Policy["mode"] })
+              }
+            >
+              <option value="Leave">Leave other windows alone</option>
+              <option value="Previous">
+                Minimize verified previous windows
+              </option>
+              <option value="Others">Also minimize other eligible apps</option>
+            </select>
+            {switching.overrides[scope] && (
+              <button disabled={busy} onClick={() => change()}>
+                Use defaults
+              </button>
+            )}
+          </div>
+          <p>
+            Previous only affects unchanged, exclusive windows. Other apps can
+            include unrelated single windows. Shared apps stay open.
+          </p>
+          <label className="check">
+            <input
+              type="checkbox"
+              disabled={busy}
+              checked={policy.keep}
+              onChange={() => change({ keep: !policy.keep })}
+            />
+            Keep shared apps in place instead of moving them
+          </label>
+          <label className="check">
+            <input
+              type="checkbox"
+              disabled={busy}
+              checked={policy.repeat}
+              onChange={() => change({ repeat: !policy.repeat })}
+            />
+            Ask to reopen shared files, links and directories on each switch
+          </label>
+          <label>
+            Never minimize in any workspace
+            <input
+              key={switching.exclude}
+              disabled={busy}
+              defaultValue={switching.exclude}
+              maxLength={4096}
+              placeholder="code.exe, com.apple.Safari"
+              onBlur={(e) => {
+                const exclude = e.target.value;
+                if (exclude !== switching.exclude)
+                  void save({
+                    ...config,
+                    switching: { ...switching, exclude },
+                  });
+              }}
+            />
+          </label>
+          <p>
+            Use comma-separated executable names or bundle IDs. Undo affects
+            windows only.
+          </p>
+        </>
+      )}
       <h2>Background</h2>
       {tray_available ? (
         <label className="check">
