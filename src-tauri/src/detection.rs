@@ -652,7 +652,7 @@ pub async fn restore_layout(
     .await
     .map_err(|_| "Restore interrupted")??;
     if let Some(token) = allow {
-        crate::automation::approved(&owner_window, token, &result).await;
+        crate::automation::approved(&owner_window, token, result.confirm, result.failed).await;
     }
     if !super::smoke_mode() && result.confirm.is_some() {
         super::access::show(owner_window.app_handle())

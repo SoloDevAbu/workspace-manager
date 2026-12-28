@@ -28,7 +28,7 @@ finally:
 elapsed = monotonic() - start
 print(f"Launch through navigation and exit: {elapsed:.3f}s")
 if app.returncode != 0 or "WORKSPACE_SMOKE_OK" not in output:
-    raise SystemExit(f"WebView smoke failed (exit {app.returncode}, output {output!r})")
+    raise SystemExit(f"::error::WebView smoke failed (exit {app.returncode})")
 
 startup(output, "Fresh")
 

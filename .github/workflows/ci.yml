@@ -129,14 +129,26 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
-      - name: Native validation
+      - name: Native target and formatting
         working-directory: src-tauri
         run: |
           rustc -vV | grep -F 'host: ${{ matrix.host }}'
           cargo fmt --check
-          cargo clippy --locked --all-targets --features tauri/custom-protocol -- -D warnings
-          cargo test --locked --features tauri/custom-protocol
-          cargo build --locked --features tauri/custom-protocol
+      - name: Desktop Clippy including Tauri commands
+        working-directory: src-tauri
+        run: cargo clippy --locked --all-targets --features tauri/custom-protocol -- -D warnings
+      - name: Native unit and integration tests
+        working-directory: src-tauri
+        run: |
+          # Keep failing test names visible when the log service is unavailable.
+          set -o pipefail
+          cargo test --locked --features tauri/custom-protocol | awk '
+            {print}
+            /^test [a-zA-Z0-9_:]+ \.\.\. FAILED$/ {print "::error::Failed Rust test " $2}
+          '
+      - name: Build desktop
+        working-directory: src-tauri
+        run: cargo build --locked --features tauri/custom-protocol
       - run: python scripts/smoke.py
         env:
           WM_TRAY_SOAK_SECONDS: ${{ needs.web.outputs.soak }}
