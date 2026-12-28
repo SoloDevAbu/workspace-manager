@@ -4446,6 +4446,7 @@ name = "workspace-manager"
 version = "0.1.0"
 dependencies = [
  "accessibility-sys",
+ "block2",
  "cc",
  "chrono",
  "chrono-tz",
@@ -4454,6 +4455,7 @@ dependencies = [
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
+ "plist",
  "rfd",
  "rusqlite",
  "serde",

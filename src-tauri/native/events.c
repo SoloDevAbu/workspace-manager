@@ -40,7 +40,7 @@ int wm_login(int mode) {
     const wchar_t *name = L"SoloDevAbu.WorkspaceManager";
     wchar_t exe[MAX_PATH], command[261], current[261] = {0};
     DWORD n = GetModuleFileNameW(NULL, exe, MAX_PATH);
-    if (!n || n >= MAX_PATH || swprintf_s(command, 261, L"\"%ls\" --login", exe) < 0) return -1;
+    if (!n || n > 250 || swprintf_s(command, 261, L"\"%ls\" --login", exe) < 0) return -1;
     DWORD size = sizeof(current);
     if (mode < 0) {
         LSTATUS result = RegGetValueW(HKEY_CURRENT_USER, path, name, RRF_RT_REG_SZ, NULL, current, &size);
