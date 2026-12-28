@@ -31,7 +31,7 @@ With [native prerequisites](docs/development.md) installed, run `pnpm install --
 
 Choose **Capture current desktop** on the dashboard or in Running Apps to create a workspace. To use an existing workspace, open its actions menu and choose **Capture** or **Update layout**. Expand an app to choose individual windows. A group checkbox affects matching rows, while **Select all** and **Deselect all** affect the whole scan. Review the selection and any partial results, then save. Cancel leaves the previous arrangement intact.
 
-The preview reflects the instant you scanned. If an app closes or a screen changes, cancel and start again to include those changes. Open workspace details to inspect or delete the layout. Duplicating a workspace gives it an independent copy. Only one arrangement is retained per workspace.
+The preview reflects the instant you scanned. If an app closes or a screen changes, cancel and start again to include those changes. Open workspace details to inspect or delete the layout. Duplicating a workspace gives it an independent copy. Each workspace has one current arrangement. Previous versions are available from History & export.
 
 Selected application identities (including available Windows executable paths), window placements and display geometry are stored in local, unencrypted SQLite. Window titles are for selection only. The app never records window contents. Browser preview cannot capture a desktop.
 
@@ -114,3 +114,11 @@ By default, a request appears in the app for 90 seconds. If the app is hidden, u
 Rules need the application running. Enable close-to-tray in Settings to keep it available. **Launch Workspace Manager at login** is a separate per-user opt-in and takes effect at the next sign-in. The Sign in trigger requires this option. Pause all rules on the Automation page or in the tray. Paused occurrences are discarded. Missed times are skipped after the scheduled minute unless you enable catch-up for less than 24 hours.
 
 ![Three rules for synthetic workspaces](docs/screenshots/automation.png)
+
+## History, recovery and backups
+
+Open workspace details → **History & export** to name a restore point, preview previous layouts and resources, restore a version or create a separate workspace. Replacing a layout or resource list saves the previous configuration. Deleting a workspace also deletes its local history, including named points. Export first if you need an independent copy.
+
+In **Settings → Recovery & backups** turn on remembering successful activations and, optionally, periodic checkpoints. After an interruption, review the last workspace or select individual windows to save as a recovered workspace and restore. App launches still require approval. Checkpoints can recover arrangements only. Save documents normally.
+
+Use **Backups** to choose a local folder, enable automatic files or export selected workspaces or all settings. Keep these unencrypted files private. Open a backup to preview conflicts and relocate paths. Review imported rules before enabling them. See the [format and recovery guide](docs/backup-format.md).

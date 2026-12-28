@@ -10,7 +10,10 @@ use workspace_manager::{capture::monitors, platform::Display};
 // webview is closed. A second client cannot queue an overlapping scan.
 static ACTIVE: Mutex<()> = Mutex::new(());
 
-fn inspect(window: tauri::WebviewWindow) -> Result<Report> {
+pub fn busy() -> bool {
+    RUNS.lock().map_or(true, |s| s.active.is_some())
+}
+pub fn inspect(window: tauri::WebviewWindow) -> Result<Report> {
     let _guard = ACTIVE.try_lock().map_err(|_| "Scan already running")?;
     let seed = prepare(&window)?;
     let report = Native.detect(seed)?;
@@ -175,7 +178,16 @@ pub async fn save_capture(
             .save(db, token, &selection, target)?;
         *slot = None;
         if super::smoke_mode() {
-            println!("AUDIT_SAVE {}", start.elapsed().as_micros())
+            println!("AUDIT_SAVE {}", start.elapsed().as_micros());
+            #[cfg(debug_assertions)]
+            {
+                static VERIFIED: std::sync::OnceLock<Result<()>> = std::sync::OnceLock::new();
+                (*VERIFIED.get_or_init(|| {
+                    capture::protection::fixture_roundtrip(db, item.id)?;
+                    println!("RECOVERY_FIXTURE_OK");
+                    Ok(())
+                }))?;
+            }
         }
         super::access::changed(&app, db, Some(&item), None);
         Ok(item)

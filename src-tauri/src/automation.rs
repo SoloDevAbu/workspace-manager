@@ -1,6 +1,7 @@
 mod native;
 use crate::{access, detection, Store};
 use chrono::Local;
+pub use native::available;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -101,6 +102,18 @@ fn dismiss(app: &AppHandle, ticket: Uuid) {
 }
 
 impl Engine {
+    // A held start consumes startup and login just like a paused start.
+    // Resolving recovery later may arm events, never replay this launch.
+    fn arm(&mut self, rules: Vec<Rule>, blocked: bool) -> bool {
+        let startup = !self.started;
+        self.started = true;
+        self.rules = rules
+            .into_iter()
+            .filter(|r| r.spec.enabled && !blocked)
+            .collect();
+        startup && !blocked
+    }
+
     fn clear(&mut self, db: &Connection, reason: &str) -> Result<Option<Uuid>> {
         if let Some(p) = self.offer.take() {
             schedule::mark(db, p.rule, None, reason, now())?;
@@ -231,16 +244,11 @@ pub fn reload(app: &AppHandle, db: &Connection) -> Result<()> {
     let rules = schedule::load(db)?;
     let menu = (!rules.is_empty()).then_some(paused);
     let mut engine = ENGINE.lock().map_err(|_| BAD)?;
-    let startup = !engine.started;
-    engine.started = true;
     let cleared = engine.clear(db, "Skipped · configuration changed")?;
     engine.review = None;
     engine.generation += 1;
     let generation = engine.generation;
-    engine.rules = rules
-        .into_iter()
-        .filter(|r| r.spec.enabled && !paused)
-        .collect();
+    let startup = engine.arm(rules, paused || crate::protection::holding());
     let display = engine.rules.iter().any(|r| r.spec.display());
     let enabled = !engine.rules.is_empty();
     drop(engine);
@@ -456,6 +464,7 @@ pub async fn automation(window: WebviewWindow, action: Action) -> Result<View> {
             }
         }
         if changed {
+            crate::protection::changed();
             reload(&app, db)?;
         }
         let mut rules = schedule::load(db)?;
@@ -693,6 +702,15 @@ mod tests {
             },
         )
     }
+    #[test]
+    fn recovery_holds_rules_and_consumes_login_and_startup() {
+        let (db, mut e) = fixture(&[Startup, Login, Wake]);
+        assert!(!e.arm(schedule::load(&db).unwrap(), true));
+        assert!(e.rules.is_empty());
+        assert!(!e.arm(schedule::load(&db).unwrap(), false));
+        assert_eq!(e.rules.len(), 3);
+    }
+
     #[test]
     fn conflict_lock_manual_priority_expiry_and_replay() {
         let (db, mut e) = fixture(&[Startup, Login, Wake]);

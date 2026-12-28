@@ -11,7 +11,6 @@ import {
   Plus,
   Search,
   List,
-  ArrowDownWideNarrow,
   Folder,
   Check,
 } from "lucide-react";
@@ -327,6 +326,7 @@ function Shell({ initial }: { initial: State }) {
       void connect((a) => handle(a))
         .then((access) => {
           setAccess(access);
+          if (access.recovery) go("Settings");
           switched(access.session);
           if (initial.probe) void smoke(initial);
         })
@@ -360,7 +360,7 @@ function Shell({ initial }: { initial: State }) {
   );
   const sort = (
     <label className="sort">
-      <ArrowDownWideNarrow />
+      <List />
       <select
         aria-label="Sort by"
         value={prefs.sort}

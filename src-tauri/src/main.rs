@@ -3,6 +3,7 @@
 mod access;
 mod automation;
 mod detection;
+mod protection;
 use tauri::Manager;
 use workspace_manager::{
     database,
@@ -98,6 +99,7 @@ async fn save_preferences(window: tauri::WebviewWindow, prefs: Preferences) -> R
     with_db(window, move |db| {
         prefs.save(db)?;
         access::theme(&app, prefs.theme);
+        protection::changed();
         Ok(())
     })
     .await
@@ -133,6 +135,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             health,
+            protection::protect,
             access::access_connect,
             automation::automation,
             automation::scheduled_restore,

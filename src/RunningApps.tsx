@@ -1,11 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import {
-  Monitor,
-  RefreshCw,
-  Search,
-  ChevronDown,
-  AppWindow,
-} from "lucide-react";
+import { Search, ChevronDown, AppWindow } from "lucide-react";
 import { detectRunning, requestAccessibility } from "./native";
 import {
   filterApps,
@@ -185,7 +179,7 @@ export function Results({ report, pick }: { pick?: PickRows; report: Report }) {
         {report.displays.map((d, i) => (
           <section key={i}>
             <strong>
-              <Monitor />
+              <AppWindow />
               Display {i + 1}
               {d.primary ? " · Primary" : ""}
             </strong>
@@ -286,7 +280,6 @@ export function RunningApps({
               refresh((v) => v + 1);
             }}
           >
-            <RefreshCw />
             Refresh
           </button>
         )}

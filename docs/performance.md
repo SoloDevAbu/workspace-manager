@@ -215,3 +215,29 @@ The first production build measured 97,090 bytes outside the editor, 106,187 tot
 The 3,500-byte addition covers only the dynamic Automation entry and CSS with 417 bytes of margin. The existing 103,500 allowance for everything else remains the sum of the original base and editor caps. All shared imports and event wiring count against the base. No frontend packages were added.
 
 The isolated Linux WebKit debug smoke with no rules measured 1.475 s launch through navigation and exit, 105.6 MiB host RSS, 0.3% host CPU and 153.41 MiB child RSS. The Linux app has no native automation observer. Do not compare this host directly with the isolated scheduler test above.
+
+## Phase 11 protection
+
+Linux x64 debug, five fresh in-memory SQLite samples per size. Medians in milliseconds from `cargo test --locked --features tauri/custom-protocol --lib protection_scale -- --nocapture`. Each configuration has N synthetic website resources. Checkpoint projection and commit use a separate N-window report. History list reads two headers, cleanup releases a pin and evaluates quotas, backup includes serialize, checksum and parse, and restore includes preview and transactional replacement. Filesystem latency and OS scans are excluded.
+
+| N | Create point | List | Cleanup | Backup | Restore | Checkpoint |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10 | 0.658 | 0.034 | 0.255 | 1.422 | 2.362 | 0.629 |
+| 100 | 3.589 | 0.042 | 0.168 | 8.506 | 12.067 | 3.715 |
+| 500 | 13.620 | 0.056 | 0.200 | 38.752 | 54.560 | 20.074 |
+
+Run `cargo test --locked --features tauri/custom-protocol --bin workspace-manager protection_idle -- --ignored --nocapture` alone on Linux. In one five-second sample per mode the process recorded zero CPU ticks, zero writes and no callback. RSS was 3,028 KiB with the timer disabled and reached 3,044 KiB with the worker sleeping until the five-minute deadline. The repeated identical checkpoint test asserts zero additional SQLite changes. These short measurements exclude native scan time, WebViews and long-term memory behavior.
+
+The Linux WebKit debug smoke measured 1.276 s through navigation and exit, 106.6 MiB host RSS, 0.3% host CPU and 153.46 MiB child RSS. Fresh/reopened SQLite initialization took 3.77/0.52 ms. This is a single disabled-mode smoke sample. Measure actual checkpoint wake costs on both target platforms before drawing battery-life conclusions.
+
+| Gzipped JS and CSS | Phase 10 | Phase 11 | Ceiling |
+| --- | ---: | ---: | ---: |
+| Main | 82,641 | 82,582 | 85,000 |
+| Quick | 77,579 | 77,593 | 80,000 |
+| Base including shared code | 93,887 | 93,904 | 94,000 |
+| Editor | 9,098 | 9,090 | 9,500 |
+| Automation | 3,083 | 3,083 | 3,500 |
+| Protection | — | 4,300 | 4,800 |
+| Total | 106,068 | 110,377 | 111,800 |
+
+Phase 10 left 113 base bytes. The first build measured 98,527 including the new panel in base. Reusing icons and splitting only the dedicated dynamic module and CSS keeps the existing guards. The total adds the same 4,800-byte allowance to 107,000. No new frontend dependency. Only 96 base bytes remain, so profile shared code before further additions.

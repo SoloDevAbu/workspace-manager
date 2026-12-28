@@ -140,6 +140,8 @@ with controlled_windows(sandbox.name) as fixture:
         mode = "limited" if "PROBE_LIMITED" in markers else "standard or authorized"
         print(f"::notice::Native fixture verified two windows and displays ({mode})")
     reopened.check_returncode()
+    if fixture and "RECOVERY_FIXTURE_OK" not in markers:
+        raise SystemExit("::error::Isolated backup and recovery did not round-trip")
     if fixture and mode != "limited":
         (root / "move").touch()
         wait_marker("moved")

@@ -79,6 +79,9 @@ fn valid_action(action: &str, ids: &HashSet<Uuid>) -> bool {
 }
 impl Config {
     pub fn validate(&self, ids: &HashSet<Uuid>) -> Result<()> {
+        self.validate_for(ids, cfg!(target_os = "macos"))
+    }
+    pub(crate) fn validate_for(&self, ids: &HashSet<Uuid>, mac: bool) -> Result<()> {
         self.switching.validate(ids)?;
         let mut seen = HashSet::new();
         for (a, k) in &self.keys {
@@ -105,7 +108,7 @@ impl Config {
                         | "Cmd+Alt+Shift"
                         | "Ctrl+Cmd+Alt+Shift"
                 )
-                || (mods.contains("Cmd") && !cfg!(target_os = "macos"))
+                || (mods.contains("Cmd") && !mac)
                 || matches!(
                     k.as_str(),
                     "Cmd+Shift+Q"

@@ -62,7 +62,7 @@ impl Spec {
     fn timed(&self) -> bool {
         matches!(self.trigger, Once | Daily | Weekly)
     }
-    fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         if self.days > 127
             || self.trigger == Weekly && self.days == 0
             || self.time.len() != 5
