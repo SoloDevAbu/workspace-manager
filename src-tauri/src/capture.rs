@@ -36,6 +36,7 @@ pub enum Target {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Layout {
     os: String,
     units: String,
@@ -45,6 +46,7 @@ pub struct Layout {
     apps: Vec<App>,
 }
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Screen {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hint: Option<String>,
@@ -55,6 +57,7 @@ struct Screen {
     scale: Option<f64>,
 }
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct App {
     id: Uuid,
     name: Option<String>,
@@ -70,6 +73,7 @@ enum Kind {
     Unavailable,
 }
 #[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Placement {
     id: Uuid,
     instance: Uuid,
@@ -232,6 +236,7 @@ impl Session {
                 if item.layout.as_ref().map(|s| s.id) != replace {
                     return Err("Layout changed. Reopen workspace.");
                 }
+                protection::retain(&tx, id, None)?;
                 if let Some(old) = replace {
                     remove(&tx, id, old)?;
                 }
@@ -270,6 +275,7 @@ fn remove(db: &Connection, id: Uuid, key: Uuid) -> Result<()> {
 }
 pub fn clear(db: &mut Connection, id: Uuid, key: Uuid) -> Result<Workspace> {
     let tx = db.transaction().map_err(|_| STORAGE)?;
+    protection::retain(&tx, id, None)?;
     remove(&tx, id, key)?;
     let item = workspace::touch(&tx, id)?;
     tx.commit().map_err(|_| STORAGE)?;
@@ -305,6 +311,7 @@ pub(crate) fn duplicate(db: &Connection, source: Uuid, dest: Uuid) -> Result<()>
 
 pub mod editor;
 pub mod monitors;
+pub mod protection;
 pub mod restore;
 pub mod switching;
 #[cfg(test)]

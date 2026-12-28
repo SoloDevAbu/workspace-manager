@@ -1,0 +1,537 @@
+//! Portable current configurations. No event claims, permission grants, recovery
+//! checkpoints, private session state or automatic backup destinations.
+use super::*;
+use crate::{
+    activation,
+    schedule::{self, Spec},
+};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::{Read, Write},
+    path::Path,
+};
+
+const MAX: usize = 64 * MIB;
+const IO: &str = "Check file permissions, free space and backup location";
+const LARGE: &str = "Backup exceeds 64 MiB. Export fewer workspaces.";
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Envelope {
+    format: String,
+    version: u32,
+    sha256: String,
+    payload: String,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Entry {
+    id: Uuid,
+    version: Version,
+    rules: Vec<Spec>,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Settings {
+    display: workspace::Preferences,
+    access: activation::Config,
+    limits: Options,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Archive {
+    os: String,
+    entries: Vec<Entry>,
+    settings: Option<Settings>,
+}
+
+pub fn export(db: &Connection, ids: Option<Vec<Uuid>>) -> Result<Vec<u8>> {
+    let dashboard = workspace::load(db)?;
+    let settings = if ids.is_none() {
+        Some(Settings {
+            display: dashboard.prefs,
+            access: activation::Preferences::load(db)?.config,
+            limits: Options::read(db)?,
+        })
+    } else {
+        None
+    };
+    let ids = ids.unwrap_or_else(|| dashboard.items.into_iter().map(|w| w.id).collect());
+    if ids.len() > 5000 || ids.is_empty() && settings.is_none() {
+        return Err(BAD);
+    }
+    let mut rules = HashMap::<_, Vec<_>>::new();
+    for r in schedule::load(db)? {
+        rules.entry(r.owner).or_default().push(r.spec)
+    }
+    let mut size = 0;
+    let mut entries = vec![];
+    for id in ids {
+        let entry = Entry {
+            id,
+            version: Version::read(db, id)?,
+            rules: rules.remove(&id).unwrap_or_default(),
+        };
+        size += json(&entry)?.len();
+        if size > MAX {
+            return Err(LARGE);
+        }
+        entries.push(entry)
+    }
+    let data = Archive {
+        os: if cfg!(windows) { "Windows" } else { "macOS" }.into(),
+        entries,
+        settings,
+    };
+    data.validate()?;
+    // Maps and issue sets are unordered. Don't generate a new automatic
+    // file when only the randomized serialization order changed.
+    let mut value = serde_json::to_value(data).map_err(|_| BAD)?;
+    value.sort_all_objects();
+    for entry in value["entries"].as_array_mut().ok_or(BAD)? {
+        if let Some(issues) = entry
+            .pointer_mut("/version/image/layout/issues")
+            .and_then(serde_json::Value::as_array_mut)
+        {
+            issues.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+        }
+    }
+    let payload = json(&value)?;
+    let encoded = json(&Envelope {
+        format: "workspace-manager".into(),
+        version: 1,
+        sha256: fingerprint(&payload),
+        payload,
+    })?;
+    if encoded.len() > MAX {
+        return Err(LARGE);
+    }
+    Ok(encoded.into_bytes())
+}
+
+#[derive(Serialize, PartialEq)]
+pub struct Summary {
+    pub os: String,
+    pub full: bool,
+    pub items: Vec<Row>,
+}
+#[derive(Serialize, PartialEq)]
+pub struct Row {
+    name: String,
+    pub conflict: Option<Uuid>,
+    existing: Option<String>,
+    #[serde(skip)]
+    current: Option<String>,
+    apps: usize,
+    windows: usize,
+    resources: Vec<Resource>,
+    rules: usize,
+    incompatible: bool,
+}
+#[derive(Deserialize, PartialEq)]
+pub enum Decision {
+    Copy,
+    Skip,
+    Replace,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Choice {
+    pub decision: Decision,
+    pub edits: BTreeMap<String, Option<String>>,
+}
+impl Archive {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        if bytes.len() > MAX {
+            return Err(LARGE);
+        }
+        let env: Envelope = serde_json::from_slice(bytes).map_err(|_| BAD)?;
+        if env.version != 1
+            || env.format != "workspace-manager"
+            || env.sha256 != fingerprint(&env.payload)
+        {
+            return Err("Unsupported or damaged backup");
+        }
+        let a: Self = decode(&env.payload)?;
+        a.validate()?;
+        Ok(a)
+    }
+    fn validate(&self) -> Result<()> {
+        let mut ids = HashSet::new();
+        let mut names = HashSet::new();
+        let mut count = 0;
+        if !matches!(self.os.as_str(), "Windows" | "macOS")
+            || self.entries.len() > 5000
+            || self.entries.is_empty() && self.settings.is_none()
+        {
+            return Err(BAD);
+        }
+        for e in &self.entries {
+            let v = &e.version;
+            if e.id.is_nil()
+                || !ids.insert(e.id)
+                || v.data.clone().validate()? != v.data
+                || !names.insert(v.data.name.to_lowercase())
+                || v.resources.len() > 500
+                || json(&v.resources)?.len() > 4 * MIB
+            {
+                return Err(BAD);
+            }
+            if let Some(i) = &v.image {
+                i.validate()?;
+                if i.layout.os != self.os {
+                    return Err(BAD);
+                }
+            }
+            for r in &v.resources {
+                r.validate_for(self.os == "Windows")?;
+            }
+            count += e.rules.len();
+            if count > 1000 {
+                return Err(BAD);
+            }
+            for rule in &e.rules {
+                rule.validate()?
+            }
+        }
+        if let Some(s) = &self.settings {
+            if !s.display.valid() {
+                return Err(BAD);
+            }
+            s.access.validate_for(&ids, self.os == "macOS")?;
+            s.limits.check()?;
+        }
+        Ok(())
+    }
+    fn foreign(&self) -> bool {
+        (self.os == "Windows") != cfg!(windows)
+    }
+    pub fn summary(&self, db: &Connection) -> Result<Summary> {
+        let mut items = vec![];
+        let mut used = HashSet::new();
+        for e in &self.entries {
+            let v = &e.version;
+            let mut q = db
+                .prepare("SELECT id FROM workspaces WHERE id=? OR name_key=?")
+                .map_err(|_| DB)?;
+            let ids = q
+                .query_map(params![e.id.to_string(), v.data.name.to_lowercase()], |r| {
+                    r.get::<_, String>(0)
+                })
+                .map_err(|_| DB)?
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .map_err(|_| DB)?;
+            if ids.len() > 1 {
+                return Err(
+                    "Conflicting workspace name and ID. Rename the existing workspace first.",
+                );
+            }
+            let conflict = ids
+                .first()
+                .map(|s| s.parse())
+                .transpose()
+                .map_err(|_| BAD)?;
+            if conflict.is_some_and(|id| !used.insert(id)) {
+                return Err(BAD);
+            }
+            let (apps, windows) = v.image.as_ref().map_or((0, 0), Image::counts);
+            let current = conflict.map(|id| Version::read(db, id)).transpose()?;
+            items.push(Row {
+                existing: current.as_ref().map(|v| v.data.name.clone()),
+                current: current.map(|v| v.digest()).transpose()?,
+                name: v.data.name.clone(),
+                conflict,
+                apps,
+                windows,
+                resources: v.resources.clone(),
+                rules: e.rules.len(),
+                incompatible: self.foreign(),
+            });
+        }
+        Ok(Summary {
+            os: self.os.clone(),
+            full: self.settings.is_some(),
+            items,
+        })
+    }
+    pub fn import(
+        mut self,
+        db: &mut Connection,
+        preview: &Summary,
+        choices: Vec<Choice>,
+        settings: bool,
+    ) -> Result<usize> {
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| DB)?;
+        if choices.len() != self.entries.len() || &self.summary(&tx)? != preview {
+            return Err(CHANGED);
+        }
+        let foreign = self.foreign();
+        let mut remap = HashMap::new();
+        let now = workspace::now()? / 1000;
+        for ((e, row), choice) in self.entries.iter_mut().zip(&preview.items).zip(choices) {
+            if choice.decision == Decision::Skip {
+                continue;
+            }
+            let replace = if choice.decision == Decision::Replace {
+                Some(row.conflict.ok_or(CHANGED)?)
+            } else {
+                None
+            };
+            let v = &mut e.version;
+            if replace.is_none() {
+                let original = v.data.name.clone();
+                let mut n = 1;
+                while tx
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM workspaces WHERE name_key=?)",
+                        [v.data.name.to_lowercase()],
+                        |r| r.get::<_, bool>(0),
+                    )
+                    .map_err(|_| DB)?
+                {
+                    let suffix = format!(" (import {n})");
+                    v.data.name =
+                        original.chars().take(80 - suffix.len()).collect::<String>() + &suffix;
+                    n += 1;
+                }
+            }
+            if foreign {
+                v.image = None
+            }
+            let mut edits = choice.edits;
+            let mut list = vec![];
+            for (i, mut r) in v.resources.drain(..).enumerate() {
+                if let Some(edit) = edits.remove(&i.to_string()) {
+                    let Some(target) = edit else { continue };
+                    if r.kind == resources::Kind::Website {
+                        return Err(BAD);
+                    }
+                    r.target = target;
+                    r.directory.clear();
+                    r.new_window = false;
+                } else if foreign && r.kind != resources::Kind::Website {
+                    return Err("Relocate or omit foreign paths");
+                }
+                list.push(r);
+            }
+            if !edits.is_empty() {
+                return Err(BAD);
+            }
+            v.resources = list;
+            let item = v.write(&tx, replace)?;
+            remap.insert(e.id, item.id);
+            // Replacing a destination must not activate the incoming configuration.
+            tx.execute(
+                "UPDATE automation SET spec=json_set(spec,'$.enabled',json('false')) WHERE owner=?",
+                [item.id.to_string()],
+            )
+            .map_err(|_| DB)?;
+            let mut known = HashSet::new();
+            let mut q = tx
+                .prepare("SELECT spec FROM automation WHERE owner=?")
+                .map_err(|_| DB)?;
+            for spec in q
+                .query_map([item.id.to_string()], |r| r.get::<_, String>(0))
+                .map_err(|_| DB)?
+            {
+                known.insert(spec.map_err(|_| DB)?);
+            }
+            for spec in &mut e.rules {
+                spec.enabled = false;
+                if known.insert(json(spec)?) {
+                    schedule::save(&tx, None, item.id, spec, now)?
+                }
+            }
+        }
+        if settings {
+            let s = self.settings.ok_or(BAD)?;
+            let mut config = s.access;
+            config.keys = config
+                .keys
+                .into_iter()
+                .filter_map(|(a, k)| {
+                    if !cfg!(target_os = "macos") && k.contains("Cmd") {
+                        return None;
+                    }
+                    let key = if let Ok(id) = a.parse::<Uuid>() {
+                        remap.get(&id)?.to_string()
+                    } else {
+                        a
+                    };
+                    Some((key, k))
+                })
+                .collect();
+            config.switching.overrides = config
+                .switching
+                .overrides
+                .into_iter()
+                .filter_map(|(id, p)| Some((*remap.get(&id)?, p)))
+                .collect();
+            config.validate(&remap.values().copied().collect())?;
+            activation::Preferences {
+                config,
+                recent: vec![],
+            }
+            .save(&tx)?;
+            let mut limits = s.limits;
+            // Import cannot grant checkpointing or write to a destination.
+            let old = Options::read(&tx)?;
+            limits.recovery = old.recovery;
+            limits.minutes = old.minutes;
+            limits.backups = old.backups;
+            for (key, value) in [
+                ("theme", s.display.theme),
+                ("view", s.display.view),
+                ("sort", s.display.sort),
+                ("protection", json(&limits)?),
+            ] {
+                tx.execute(
+                    "INSERT OR REPLACE INTO preferences VALUES(?,?)",
+                    params![key, value],
+                )
+                .map_err(|_| DB)?;
+            }
+        }
+        tx.commit().map_err(|_| DB)?;
+        Ok(remap.len())
+    }
+}
+pub fn open(path: &Path) -> Result<Archive> {
+    let f = fs::File::open(path).map_err(|_| IO)?;
+    if !f.metadata().map_err(|_| IO)?.is_file() {
+        return Err(IO);
+    }
+    let mut bytes = vec![];
+    f.take(MAX as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| IO)?;
+    Archive::parse(&bytes)
+}
+pub fn write(path: &Path, bytes: &[u8]) -> Result<()> {
+    Archive::parse(bytes)?;
+    if path.extension().is_none_or(|s| s != "wmb") {
+        return Err("Choose a new .wmb file");
+    }
+    let mut file = tempfile::NamedTempFile::new_in(path.parent().ok_or(IO)?).map_err(|_| IO)?;
+    file.write_all(bytes).map_err(|_| IO)?;
+    file.as_file().sync_all().map_err(|_| IO)?;
+    file.persist_noclobber(path)
+        .map_err(|_| "Choose an unused backup filename")?;
+    Ok(())
+}
+
+pub struct Job {
+    folder: PathBuf,
+    id: Uuid,
+    stamp: i64,
+    bytes: Vec<u8>,
+    digest: String,
+}
+impl Job {
+    pub fn prepare(db: &Connection) -> Result<Option<Self>> {
+        if !Options::read(db)?.backups {
+            return Ok(None);
+        }
+        let folder = folder(db)?.ok_or(IO)?;
+        let bytes = export(db, None)?;
+        let digest = fingerprint(std::str::from_utf8(&bytes).map_err(|_| BAD)?);
+        let old: Option<(String, String)> = db
+            .query_row(
+                "SELECT id,digest FROM local_backups WHERE folder=? ORDER BY rowid DESC LIMIT 1",
+                [folder.to_str().ok_or(IO)?],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(|_| DB)?;
+        if let Some((id, previous)) = old {
+            let key: Uuid = id.parse().map_err(|_| BAD)?;
+            if previous == digest && folder.join(format!("Workspace-{key}.wmb")).is_file() {
+                return Ok(None);
+            }
+        }
+        Ok(Some(Self {
+            folder,
+            id: Uuid::new_v4(),
+            stamp: workspace::now()?,
+            bytes,
+            digest,
+        }))
+    }
+    pub fn publish(&self) -> Result<()> {
+        write(
+            &self.folder.join(format!("Workspace-{}.wmb", self.id)),
+            &self.bytes,
+        )
+    }
+    pub fn register(self, db: &Connection) -> Result<()> {
+        db.execute(
+            "INSERT INTO local_backups VALUES(?,?,?,?,?)",
+            params![
+                self.id.to_string(),
+                self.stamp,
+                self.folder.to_str().ok_or(IO)?,
+                self.bytes.len(),
+                self.digest
+            ],
+        )
+        .map_err(|_| DB)?;
+        Ok(())
+    }
+}
+pub struct Expired {
+    path: PathBuf,
+    id: Uuid,
+    digest: String,
+}
+pub fn expired(db: &Connection) -> Result<Vec<Expired>> {
+    let settings = Options::read(db)?;
+    let folder = folder(db)?.ok_or(IO)?;
+    let mut q = db
+        .prepare(
+            "SELECT id,digest FROM (
+      SELECT id,stamp,digest,row_number() OVER w AS n,sum(bytes) OVER w AS used
+      FROM local_backups WHERE folder=?1 WINDOW w AS (ORDER BY rowid DESC)
+    ) WHERE n>1 AND (n>?2 OR used>?3 OR stamp<?4)",
+        )
+        .map_err(|_| DB)?;
+    let rows = q
+        .query_map(
+            params![
+                folder.to_str().ok_or(IO)?,
+                settings.copies,
+                i64::from(settings.mib) * 1048576,
+                workspace::now()? - i64::from(settings.days) * 86400000
+            ],
+            |r| Ok((r.get::<_, String>(0)?, r.get(1)?)),
+        )
+        .map_err(|_| DB)?;
+    rows.map(|row| {
+        let (id, digest) = row.map_err(|_| DB)?;
+        let id: Uuid = id.parse().map_err(|_| BAD)?;
+        Ok(Expired {
+            path: folder.join(format!("Workspace-{id}.wmb")),
+            id,
+            digest,
+        })
+    })
+    .collect()
+}
+impl Expired {
+    pub fn remove(self) -> Result<String> {
+        if self.path.try_exists().map_err(|_| IO)? {
+            let mut body = String::new();
+            fs::File::open(&self.path)
+                .map_err(|_| IO)?
+                .take(MAX as u64 + 1)
+                .read_to_string(&mut body)
+                .map_err(|_| IO)?;
+            if fingerprint(&body) != self.digest {
+                return Err("Backup changed outside Workspace Manager");
+            }
+            fs::remove_file(self.path).map_err(|_| IO)?;
+        }
+        Ok(self.id.to_string())
+    }
+}

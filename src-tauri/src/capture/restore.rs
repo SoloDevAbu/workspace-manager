@@ -34,7 +34,7 @@ fn valid_rect(b: Rect) -> bool {
         && b.x.abs() <= 1000000.
         && b.y.abs() <= 1000000.
 }
-fn validate(l: &Layout, os: &str, paths: &Paths) -> Result<()> {
+pub(super) fn validate(l: &Layout, os: &str, paths: &Paths) -> Result<()> {
     let win = os == "Windows";
     if l.os != os
         || l.units != if win { "px" } else { "pt" }

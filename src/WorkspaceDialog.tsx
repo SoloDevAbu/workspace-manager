@@ -1,3 +1,4 @@
+import { Safeguards } from "./Safeguards";
 import { Resources } from "./Resources";
 import { Restore } from "./Restore";
 import { nativeDesktop } from "./native";
@@ -104,7 +105,10 @@ export function WorkspaceDialog({
             </p>
 
             {nativeDesktop() && (
-              <Resources item={w} finish={(item) => finish(item, true)} />
+              <>
+                <Safeguards items={items} id={w.id} />
+                <Resources item={w} finish={(item) => finish(item, true)} />
+              </>
             )}
             {!w.layout && <Restore item={w} />}
             {w.layout && <Saved item={w} finish={finish} />}

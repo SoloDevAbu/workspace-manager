@@ -4,7 +4,7 @@ use crate::{
     platform::{Display, Identity, Scan, Window},
 };
 use std::path::Path;
-fn fixture(n: usize) -> Report {
+pub(super) fn fixture(n: usize) -> Report {
     let mut scan = Scan::new(Access::Standard);
     for x in [0., -1600.] {
         let bounds = Rect {

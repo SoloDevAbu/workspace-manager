@@ -5,7 +5,13 @@ import type { Display } from "./detection";
 import { Restore } from "./Restore";
 import { rect } from "./RunningApps";
 
-function MapView({ screens, title }: { screens: Display[]; title: string }) {
+export function MapView({
+  screens,
+  title,
+}: {
+  screens: Display[];
+  title: string;
+}) {
   const boxes = screens.map((d) => d.bounds);
   const x = Math.min(...boxes.map((b) => b.x)),
     y = Math.min(...boxes.map((b) => b.y));

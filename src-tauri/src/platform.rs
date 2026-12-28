@@ -41,6 +41,7 @@ impl Platform for Native {
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Debug)]
+#[serde(deny_unknown_fields)]
 pub struct Rect {
     pub x: f64,
     pub y: f64,

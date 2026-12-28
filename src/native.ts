@@ -216,6 +216,7 @@ export const chooseResource = (kind: string) =>
   invoke<string | null>("choose_resource", { kind });
 
 export type Access = {
+  recovery?: boolean;
   session?: SwitchView;
   config: {
     keys: Record<string, string>;
@@ -305,3 +306,89 @@ export const automation = (action: RuleAction) =>
   });
 export const scheduledRestore = (run: string) =>
   invoke<Outcome>("scheduled_restore", { run });
+
+export type Limits = {
+  count: number;
+  days: number;
+  mib: number;
+  copies: number;
+  backups: boolean;
+  recovery: boolean;
+  minutes: number;
+};
+export type ProtectionInfo = {
+  options: Limits;
+  folder: string | null;
+  history: number;
+  backups: number;
+  latest: number | null;
+  checkpoints: number;
+  session: {
+    active: string | null;
+    pending: string | null;
+    stamp: number | null;
+    live: number | null;
+  };
+  hold: boolean;
+  error?: string;
+};
+export type Revision = {
+  id: string;
+  stamp: number;
+  label: string | null;
+  apps: number;
+  windows: number;
+  resources: number;
+  bytes: number;
+};
+export type Previous = {
+  layout: Layout | null;
+  resources: Resource[];
+  data: Workspace;
+  current: string;
+};
+export type ArchivePreview = {
+  token: string;
+  summary: {
+    os: string;
+    full: boolean;
+    items: {
+      name: string;
+      conflict: string | null;
+      existing: string | null;
+      apps: number;
+      windows: number;
+      resources: Resource[];
+      rules: number;
+      incompatible: boolean;
+    }[];
+  };
+};
+export type Choice = {
+  decision: "Copy" | "Replace" | "Skip";
+  edits: Record<number, string | null>;
+};
+type Action = {
+  Overview: [object, ProtectionInfo];
+  Folder: [object, ProtectionInfo];
+  Options: [{ value: Limits }, ProtectionInfo];
+  Resolve: [{ discard: boolean }, ProtectionInfo];
+  History: [{ id: string }, Revision[]];
+  Point: [{ id: string; label: string }, Revision[]];
+  Release: [{ id: string; key: string }, Revision[]];
+  Preview: [{ id: string; key: string }, Previous];
+  Revert: [
+    { id: string; key: string; current: string; name?: string },
+    Workspace,
+  ];
+  Checkpoint: [{ key: string }, Layout];
+  Recover: [{ key: string; selection: string[]; name: string }, Workspace];
+  Open: [object, ArchivePreview];
+  Export: [{ ids: string[] | null }, void];
+  Import: [{ token: string; choices: Choice[]; settings: boolean }, number];
+  Cancel: [{ token: string }, void];
+};
+export const protect = <K extends keyof Action>(
+  kind: K,
+  params: Action[K][0],
+) => invoke<Action[K][1]>("protect", { action: { kind, ...params } });

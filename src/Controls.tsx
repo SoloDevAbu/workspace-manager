@@ -1,3 +1,4 @@
+import { Safeguards } from "./Safeguards";
 import { useState } from "react";
 import { saveAccess, recording, type Policy, type Access } from "./native";
 import type { Workspace } from "./model";
@@ -66,6 +67,7 @@ export default function Controls({
   }
   return (
     <>
+      <Safeguards items={items} prompt={access.recovery} />
       <h2>Global shortcuts</h2>
       <p>
         Use two or more modifiers with a letter, number or Space. Escape

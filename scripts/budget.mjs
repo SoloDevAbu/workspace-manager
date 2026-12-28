@@ -37,13 +37,19 @@ const automation = [rules.file, ...(rules.css ?? [])].reduce(
   (sum, f) => sum + sizes.get(f),
   0,
 );
-const base = total - editor - automation;
+const vault = manifest["src/Protection.tsx"];
+const protection = [vault.file, ...(vault.css ?? [])].reduce(
+  (sum, f) => sum + sizes.get(f),
+  0,
+);
+const base = total - editor - automation - protection;
 console.log("Gzipped JS + CSS bytes", {
   main,
   quick,
   base,
   editor,
   automation,
+  protection,
   total,
 });
 if (
@@ -58,6 +64,9 @@ if (
   !rules.isDynamicEntry ||
   !automation ||
   automation > 3500 ||
-  total > 107000
+  !vault.isDynamicEntry ||
+  !protection ||
+  protection > 4800 ||
+  total > 111800
 )
   throw Error("Check frontend bundle");

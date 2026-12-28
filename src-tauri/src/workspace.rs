@@ -20,7 +20,7 @@ pub struct Draft {
 }
 
 impl Draft {
-    fn validate(mut self) -> Result<Self> {
+    pub(crate) fn validate(mut self) -> Result<Self> {
         self.name = self.name.trim().into();
         self.description = self.description.trim().into();
         if self.name.is_empty()
@@ -76,7 +76,7 @@ pub struct Preferences {
 }
 
 impl Preferences {
-    fn valid(&self) -> bool {
+    pub(crate) fn valid(&self) -> bool {
         matches!(self.theme.as_str(), "System" | "Light" | "Dark")
             && matches!(self.view.as_str(), "Grid" | "List")
             && matches!(self.sort.as_str(), "Name" | "Created" | "Modified")

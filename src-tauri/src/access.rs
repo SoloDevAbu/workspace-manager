@@ -73,6 +73,7 @@ pub struct Access {
 }
 #[derive(Serialize)]
 pub struct Settings {
+    recovery: bool,
     session: View,
     config: Config,
     failed: Vec<String>,
@@ -210,6 +211,7 @@ fn settings(app: &AppHandle) -> Settings {
     let access = app.state::<Access>();
     let i = access.index.lock().unwrap();
     Settings {
+        recovery: crate::protection::holding(),
         session: i.session.clone(),
         config: i.prefs.config.clone(),
         failed: i.failed.clone(),
@@ -308,6 +310,7 @@ pub fn changed(app: &AppHandle, db: &Connection, item: Option<&Workspace>, delet
     if !enabled() {
         return;
     }
+    crate::protection::changed();
     if deleted.is_some() {
         let _ = crate::automation::reload(app, db);
     }
@@ -373,6 +376,11 @@ pub fn policies(app: &AppHandle) -> Policies {
         .clone()
 }
 pub fn used(app: &AppHandle, db: &Connection, view: View, recent: bool) {
+    if recent && !view.partial {
+        if let Some(id) = view.active {
+            let _ = workspace_manager::capture::protection::recovery::remember(db, id);
+        }
+    }
     let state = app.state::<Access>();
     let prefs = {
         let mut i = state.index.lock().unwrap();
@@ -404,6 +412,7 @@ pub async fn access_connect(window: WebviewWindow, events: Channel<String>) -> R
     super::with_db(window, move |db| {
         let prefs = Preferences::load(db)?;
         app.state::<Access>().index.lock().unwrap().actions = Some(events);
+        crate::protection::start(&app, db)?;
         let result = apply(&app, db, prefs, true)?;
         if crate::automation::reload(&app, db).is_err() {
             notify(&app, "events-failed")
@@ -430,7 +439,9 @@ pub async fn access_save(window: WebviewWindow, config: Option<Config>) -> Resul
         if let Some(c) = config {
             prefs.config = c
         }
-        apply(&app, db, prefs, false)
+        let result = apply(&app, db, prefs, false)?;
+        crate::protection::changed();
+        Ok(result)
     })
     .await
 }
@@ -762,6 +773,7 @@ pub fn lifecycle(app: &AppHandle, event: tauri::RunEvent) {
         }
     }
     if matches!(event, tauri::RunEvent::Exit) {
+        crate::protection::stop(app);
         crate::automation::shutdown(app);
         super::detection::shutdown();
         let _ = app.global_shortcut().unregister_all();

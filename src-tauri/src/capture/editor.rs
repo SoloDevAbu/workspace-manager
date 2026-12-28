@@ -114,6 +114,7 @@ pub(super) fn save_for(
     // mapping revisions cover the previous UUID and cannot authorize this edit.
     let next = Uuid::new_v4().to_string();
     if dest == id {
+        protection::retain(&tx, id, None)?;
         remove(&tx, id, key)?;
     }
     tx.execute(

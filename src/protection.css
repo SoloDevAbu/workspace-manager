@@ -1,0 +1,47 @@
+dialog.vault {
+  width: min(610px, 94vw);
+  max-height: 90dvh;
+}
+.vault > fieldset,
+.vault section {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+}
+.vault section,
+.vault fieldset > label:not(.check),
+.vault header {
+  width: 100%;
+}
+.vault section {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+  gap: 6px;
+}
+.vault .switch,
+.vault > p {
+  margin-top: 14px;
+}
+.vault input:not([type="checkbox"]),
+.vault select {
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 9px;
+  max-width: 100%;
+  height: auto;
+}
+.vault label input:not([type="checkbox"]) {
+  margin-left: 10px;
+  width: 105px;
+}
+.vault label input:not([type]) {
+  width: 45%;
+}
+.vault .toolbar {
+  margin: 0;
+  flex-wrap: wrap;
+}
+.vault .screens {
+  width: 100%;
+}

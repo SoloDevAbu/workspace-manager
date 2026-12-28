@@ -44,28 +44,24 @@ fn clean(s: &str) -> bool {
             .chars()
             .any(|c| c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
 }
-fn local(s: &str) -> bool {
-    let invalid = !clean(s)
-        || !Path::new(s).is_absolute()
-        || s.starts_with(['\\'])
-        || s.starts_with("//")
-        || s.split(['/', '\\']).any(|p| matches!(p, "." | ".."));
-    #[cfg(windows)]
-    {
-        let b = s.as_bytes();
-        if invalid
-            || !b[0].is_ascii_alphabetic()
-            || b.get(1..3) != Some(b":\\")
-            || s[3..].contains([':', '/', '"', '*', '?', '<', '>', '|'])
-            || s.split('\\').any(|p| p.ends_with([' ', '.']))
-        {
-            return false;
-        }
+fn local(s: &str, windows: bool) -> bool {
+    if !clean(s) || s.starts_with("//") || s.split(['/', '\\']).any(|p| matches!(p, "." | "..")) {
+        return false;
     }
-    !invalid
+    if !windows {
+        return s.starts_with('/');
+    }
+    let b = s.as_bytes();
+    b.first().is_some_and(u8::is_ascii_alphabetic)
+        && b.get(1..3) == Some(b":\\")
+        && !s[3..].contains([':', '/', '"', '*', '?', '<', '>', '|'])
+        && !s.split('\\').any(|p| p.ends_with([' ', '.']))
 }
 impl Resource {
     fn validate(&self) -> Result<()> {
+        self.validate_for(cfg!(windows))
+    }
+    pub(crate) fn validate_for(&self, windows: bool) -> Result<()> {
         use Kind::*;
         let t = &self.target;
         if !clean(&self.name)
@@ -75,7 +71,8 @@ impl Resource {
             || t.is_empty()
             || self.code && self.kind != File
             || self.new_window && !matches!(self.kind, Project | Application)
-            || !self.directory.is_empty() && (self.kind != Application || !local(&self.directory))
+            || !self.directory.is_empty()
+                && (self.kind != Application || !local(&self.directory, windows))
         {
             return Err(INVALID);
         }
@@ -93,7 +90,7 @@ impl Resource {
                 return Err("Use an HTTP or HTTPS address without credentials");
             }
         } else {
-            if !local(t) {
+            if !local(t, windows) {
                 return Err("Choose an absolute local path");
             }
             let ext = Path::new(t)
@@ -106,10 +103,18 @@ impl Resource {
                     return Err("Choose a TXT, MD, JSON, LOG or CSV document")
                 }
                 Application => {
-                    if ext != if cfg!(windows) { "exe" } else { "app" } {
+                    if ext != if windows { "exe" } else { "app" } {
                         return Err(INVALID);
                     }
-                    if (self.new_window || !self.directory.is_empty()) && !platform::is_code(t) {
+                    if (self.new_window || !self.directory.is_empty())
+                        && !(if windows == cfg!(windows) {
+                            platform::is_code(t)
+                        } else if windows {
+                            t.ends_with(r"\Microsoft VS Code\Code.exe")
+                        } else {
+                            t == "/Applications/Visual Studio Code.app"
+                        })
+                    {
                         return Err("Directory and window options require Visual Studio Code");
                     }
                 }
@@ -173,7 +178,7 @@ pub fn read(db: &Connection, id: Uuid) -> Result<Vec<Resource>> {
     validate(&list)?;
     Ok(list)
 }
-fn validate(list: &[Resource]) -> Result<()> {
+pub(crate) fn validate(list: &[Resource]) -> Result<()> {
     if list.len() > 500 {
         return Err("Limit of 500 resources");
     }
@@ -185,6 +190,10 @@ fn validate(list: &[Resource]) -> Result<()> {
 pub fn save(db: &mut Connection, id: Uuid, list: &[Resource]) -> Result<Workspace> {
     validate(list)?;
     let tx = db.transaction().map_err(|_| STORAGE)?;
+    if read(&tx, id)? == list {
+        return crate::workspace::existing(&tx, id);
+    }
+    crate::capture::protection::retain(&tx, id, None)?;
     if list.is_empty() {
         tx.execute("DELETE FROM resource_lists WHERE owner=?", [id.to_string()])
     } else {
