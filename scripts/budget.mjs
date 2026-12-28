@@ -25,15 +25,27 @@ function entry(name) {
 const total = [...sizes.values()].reduce((a, b) => a + b, 0);
 const main = entry("index.html"),
   quick = entry("quick.html");
-// Exclude only the dedicated editor entry and its stylesheet. Shared chunks
-// and the integration code are still charged to the original total limit.
+// Exclude only dedicated lazy entries and their CSS. Shared chunks and
+// integration code still count against the Phase 9 base.
 const deferred = manifest["src/editor/Editor.tsx"];
 const editor = [deferred.file, ...(deferred.css ?? [])].reduce(
   (sum, f) => sum + sizes.get(f),
   0,
 );
-const base = total - editor;
-console.log("Gzipped JS + CSS bytes", { main, quick, base, editor, total });
+const rules = manifest["src/Automation.tsx"];
+const automation = [rules.file, ...(rules.css ?? [])].reduce(
+  (sum, f) => sum + sizes.get(f),
+  0,
+);
+const base = total - editor - automation;
+console.log("Gzipped JS + CSS bytes", {
+  main,
+  quick,
+  base,
+  editor,
+  automation,
+  total,
+});
 if (
   !main ||
   !quick ||
@@ -43,6 +55,9 @@ if (
   quick > 80000 ||
   base > 94000 ||
   editor > 9500 ||
-  total > 103500
+  !rules.isDynamicEntry ||
+  !automation ||
+  automation > 3500 ||
+  total > 107000
 )
   throw Error("Check frontend bundle");

@@ -188,3 +188,30 @@ Use `cargo test --locked --manifest-path src-tauri/Cargo.toml --features tauri/c
 | 500 | 4.824 / 7.188 | 2.578 / 5.633 |
 
 The shared cloud host showed scheduling outliers. An earlier run immediately after a large binary link reached 468.252 ms for one 500-window sample. Treat these as descriptive measurements, not latency guarantees. The two-worker Chromium regression run measured median input-to-selection of 2.3 ms at 100 and 2.4 ms at 1,000 workspaces.
+
+## Phase 10 scheduling
+
+Linux x64 debug, 11 in-process samples of varied synthetic weekly rules with a fixed New York clock. Run `cargo test --locked --features tauri/custom-protocol --lib scheduler_scale -- --nocapture --test-threads=1` in src-tauri. These times cover civil occurrence planning only.
+
+| Rules | Median µs | Maximum µs |
+| ---: | ---: | ---: |
+| 10 | 22 | 32 |
+| 100 | 363 | 494 |
+| 1,000 | 2,635 | 2,974 |
+
+The opt-in Linux test `cargo test --locked --features tauri/custom-protocol --bin workspace-manager scheduler_idle -- --ignored --nocapture --test-threads=1` samples the isolated test process for five seconds per case. Disabled RSS stayed at 5,112 KiB. With 1,000 rules and a future deadline it stayed at 5,940 KiB. Both registered zero process CPU ticks. The enabled waiter returned only when disconnected, with no timer expiry. SQLite fixture setup and allocator retention affect this comparison. This short test excludes WebViews and native OS listeners and cannot establish long-term stability or battery impact.
+
+The first production build measured 97,090 bytes outside the editor, 106,187 total. Phase 9 had just 228 spare base bytes. Sharing the clock icon, using the existing check icon for readiness and simplifying the Settings glyph cut the initial integration cost. The final gzipped JS and CSS measurements include the later safety checks.
+
+| Asset group | Phase 9 | Phase 10 | Ceiling |
+| --- | ---: | ---: | ---: |
+| Main | 82,525 | 82,641 | 85,000 |
+| Quick | 77,552 | 77,579 | 80,000 |
+| Base including shared code | 93,772 | 93,887 | 94,000 |
+| Editor | 9,098 | 9,098 | 9,500 |
+| Automation | — | 3,083 | 3,500 |
+| Total | 102,870 | 106,068 | 107,000 |
+
+The 3,500-byte addition covers only the dynamic Automation entry and CSS with 417 bytes of margin. The existing 103,500 allowance for everything else remains the sum of the original base and editor caps. All shared imports and event wiring count against the base. No frontend packages were added.
+
+The isolated Linux WebKit debug smoke with no rules measured 1.475 s launch through navigation and exit, 105.6 MiB host RSS, 0.3% host CPU and 153.41 MiB child RSS. The Linux app has no native automation observer. Do not compare this host directly with the isolated scheduler test above.

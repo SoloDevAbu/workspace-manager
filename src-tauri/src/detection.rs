@@ -205,7 +205,7 @@ pub async fn clear_layout(window: tauri::WebviewWindow, id: Uuid, key: Uuid) -> 
 fn prepare(window: &tauri::WebviewWindow) -> Result<workspace_manager::platform::Scan> {
     on_main(window, || Native.prepare())
 }
-fn inventory(_window: &tauri::WebviewWindow) -> Result<Vec<Display>> {
+pub(crate) fn inventory(_window: &tauri::WebviewWindow) -> Result<Vec<Display>> {
     #[cfg(target_os = "macos")]
     return on_main(_window, || Native.screens());
     #[cfg(not(target_os = "macos"))]
@@ -381,6 +381,7 @@ pub async fn restore_layout(
         return Err("Invalid undo");
     }
     let flag = RUNS.lock().map_err(|_| "Restore interrupted")?.begin(run)?;
+    crate::automation::manual(window.app_handle(), run);
     let guard = Arc::new(Guard);
     let worker_guard = guard.clone();
     let deadline = Instant::now() + Duration::from_secs(45);
@@ -638,6 +639,9 @@ pub async fn restore_layout(
     })
     .await
     .map_err(|_| "Restore interrupted")??;
+    if let Some(token) = allow {
+        crate::automation::approved(&owner_window, token, &result).await;
+    }
     if !super::smoke_mode() && result.confirm.is_some() {
         super::access::show(owner_window.app_handle())
     }

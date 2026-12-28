@@ -104,3 +104,13 @@ Under **Settings → Workspace switching**, choose global defaults or select a d
 Undo requires the same displays and unchanged window state. Reconnect a missing monitor before trying again. Manual moves, closed windows and access changes can prevent reversal. Quitting clears the active and previous assignments and the single undo record.
 
 ![Switching policies with synthetic workspace names](docs/screenshots/switch-rules.png)
+
+## Automation
+
+Open **Automation → Add rule** on Windows or macOS. Choose a workspace with a layout or resources, then select a local time or system event. For example, schedule Development at 09:00 Monday through Friday, Personal at 18:30, and Desk when a display connects. **Test** always asks first. A test can really switch workspaces if you accept it.
+
+By default, a request appears in the app for 90 seconds. If the app is hidden, use **Review automation request** in the tray or menu bar. Opt in separately on each rule to switch automatically. Launch approvals, window policies, cancellation and **Undo Last Switch** still apply. Review the destination's minimization policy before enabling unattended switches.
+
+Rules need the application running. Enable close-to-tray in Settings to keep it available. **Launch Workspace Manager at login** is a separate per-user opt-in and takes effect at the next sign-in. The Sign in trigger requires this option. Pause all rules on the Automation page or in the tray. Paused occurrences are discarded. Missed times are skipped after the scheduled minute unless you enable catch-up for less than 24 hours.
+
+![Three rules for synthetic workspaces](docs/screenshots/automation.png)

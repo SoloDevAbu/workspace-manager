@@ -108,12 +108,22 @@ if sys.platform in ("win32", "darwin"):
             entry = dict(kind="Website", target="https://example.invalid/", directory="", name="Fixture",
                          enabled=True, delay=0, skip=False, code=False, new_window=False)
             db.execute("INSERT INTO resource_lists(owner,body) VALUES(?,?)", (identity, json.dumps([entry])))
+            spec = dict(trigger="Startup", enabled=True, automatic=True, catchup=False, time="09:00", date="", days=31)
+            db.execute("INSERT INTO automation(id,owner,spec,since) VALUES(?,?,?,0)", (identity, identity, json.dumps(spec)))
             db.commit()
         finally:
             db.close()
             source.close()
         result = restart([*command, "--smoke"], {**env, "WM_ACCESS_PROBE": "1", "WM_SMOKE_DIR": probe,
                                                 "WM_RESTORE_FIXTURE": "review-only"})
+        if "AUTOMATION_LISTENER_OK" not in result.stdout:
+            raise SystemExit("::error::Native automation listener lifecycle failed")
+        if "AUTOMATION_SESSION_SKIPPED" in result.stdout:
+            print("::notice::Automation review skipped on non-interactive session")
+        elif "AUTOMATION_REVIEW_OK" not in result.stdout:
+            raise SystemExit("::error::Scheduled fixture did not stop at consent")
+        else:
+            print("::notice::Automation listener and launch consent verified")
         if result.returncode or "ACCESS_OK" not in result.stdout or "ACCESS_REVIEW_OK" not in result.stdout:
             raise SystemExit("::error::Shortcut registration, tray, switcher, review or shutdown failed")
 
