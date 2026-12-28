@@ -180,7 +180,7 @@ export type Outcome = {
 export const restoreLayout = (
   key: string | null,
   allow?: string,
-  run = crypto.randomUUID(),
+  run: string = crypto.randomUUID(),
   mapping?: Mapping,
   workspace?: string,
   undo = false,
@@ -266,3 +266,42 @@ export const editLayout = (
 ) => invoke<Workspace>("edit_layout", { id, key, edits, name });
 export const layoutDraft = (active: boolean) =>
   invoke<void>("layout_draft", { active });
+
+export type Spec = {
+  trigger:
+    | "Daily"
+    | "Weekly"
+    | "Once"
+    | "Connected"
+    | "Disconnected"
+    | "Startup"
+    | "Login"
+    | "Wake"
+    | "Layout";
+  automatic: boolean;
+  enabled: boolean;
+  time: string;
+  date: string;
+  days: number;
+  catchup: boolean;
+};
+export type Rule = {
+  id: string;
+  owner: string;
+  spec: Spec;
+  next: number | null;
+  status: string;
+  updated: number;
+};
+export type RuleAction =
+  | { kind: "List" | "Pause" }
+  | { kind: "Save"; id?: string; owner: string; spec: Spec }
+  | { kind: "Test" | "Remove"; id: string }
+  | { kind: "Login"; value: boolean }
+  | { kind: "Skip"; ticket: string };
+export const automation = (action: RuleAction) =>
+  invoke<{ rules: Rule[]; paused: boolean; login: boolean }>("automation", {
+    action,
+  });
+export const scheduledRestore = (run: string) =>
+  invoke<Outcome>("scheduled_restore", { run });

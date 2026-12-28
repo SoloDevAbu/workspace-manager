@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
 #[cfg(target_os = "macos")]
+pub mod events;
+#[cfg(target_os = "macos")]
 mod macos;
 #[cfg(windows)]
 mod windows;

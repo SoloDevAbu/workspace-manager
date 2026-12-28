@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod access;
+mod automation;
 mod detection;
 use tauri::Manager;
 use workspace_manager::{
@@ -133,6 +134,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             health,
             access::access_connect,
+            automation::automation,
+            automation::scheduled_restore,
             access::access_save,
             access::recording,
             access::quick_list,

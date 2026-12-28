@@ -2,6 +2,7 @@ import { createContext, useContext, useRef, useState } from "react";
 import {
   cancelRestore,
   restoreLayout,
+  scheduledRestore,
   nativeDesktop,
   type Outcome,
   type Mapping,
@@ -13,11 +14,13 @@ export const Switched = createContext((view: Outcome["session"]) => {
   void view;
 });
 export function Restore({
+  ticket,
   undo,
   item,
   mapping,
   automatic,
 }: {
+  ticket?: string;
   item: Workspace;
   undo?: boolean;
   automatic?: () => void;
@@ -28,7 +31,7 @@ export function Restore({
   const [result, set] = useState<Outcome>();
   const [stopping, stop] = useState(false);
   const [error, warn] = useState("");
-  const operation = useRef<ReturnType<typeof crypto.randomUUID>>(undefined);
+  const operation = useRef<string>(undefined);
   const switched = useContext(Switched);
   const key = item.layout?.id;
   if ((!undo && !key && !item.resources) || !nativeDesktop()) return null;
@@ -38,17 +41,21 @@ export function Restore({
     warn("");
     set(undefined);
     try {
-      operation.current = crypto.randomUUID();
-      const next = await restoreLayout(
-        undo ? null : (key ?? null),
-        allow,
-        operation.current,
-        mapping,
-        !undo && item.resources ? item.id : undefined,
-        undo,
-      );
+      const initial = ticket && !operation.current;
+      operation.current = initial ? ticket : crypto.randomUUID();
+      const next = initial
+        ? await scheduledRestore(ticket)
+        : await restoreLayout(
+            undo ? null : (key ?? null),
+            allow,
+            operation.current,
+            mapping,
+            !undo && item.resources ? item.id : undefined,
+            undo,
+          );
       set(next);
       if (next.session && !next.review) switched(next.session);
+      if (ticket && !next.confirm && !next.failed) automatic?.();
     } catch (e) {
       warn(typeof e === "string" ? e : "Restore failed");
     }

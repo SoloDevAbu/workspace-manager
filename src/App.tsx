@@ -6,8 +6,8 @@ import {
   AppWindow,
   LayoutGrid,
   Star,
-  Settings,
-  HardDrive,
+  Settings2,
+  Clock3,
   Plus,
   Search,
   List,
@@ -29,7 +29,8 @@ import { health, savePreferences, changeWorkspace, smoke } from "./native";
 import type { Modal } from "./WorkspaceDialog";
 import { Restore, Switched } from "./Restore";
 import { lazy, Suspense, useEffectEvent } from "react";
-import { connect, quickAction, type Access } from "./native";
+import { automation, connect, quickAction, type Access } from "./native";
+const Automation = lazy(() => import("./Automation"));
 const details = () => import("./details");
 const RunningApps = lazy(async () => ({
   default: (await details()).RunningApps,
@@ -252,7 +253,29 @@ function Shell({ initial }: { initial: State }) {
 
   const [active, activate] = useState<Workspace>();
   const [undo, reverse] = useState(false);
+  const [offer, request] = useState("");
+  const blocked = !!(busy || menu || modal || active || target !== undefined);
   function dispatch(action: string) {
+    if (action === "rules") {
+      window.dispatchEvent(new Event(action));
+      return;
+    }
+    if (action === "events-failed") {
+      tell("Automation unavailable");
+      return;
+    }
+    if (action.startsWith("clear:")) {
+      request((v) => (v.split(":")[1] === action.slice(6) ? "" : v));
+      return;
+    }
+    if (action.startsWith("offer:")) {
+      if (blocked || document.querySelector("dialog[open]"))
+        void automation({ kind: "Skip", ticket: action.split(":")[1] }).catch(
+          () => {},
+        );
+      else request(action);
+      return;
+    }
     if (action === "close-editor") {
       window.dispatchEvent(new Event("editor-close"));
       return;
@@ -391,22 +414,26 @@ function Shell({ initial }: { initial: State }) {
               ["All Workspaces", LayoutGrid],
               ["Favorites", Star],
               ["Running Apps", AppWindow],
-              ["Settings", Settings],
+              ["Automation", Clock3],
+              ["Settings", Settings2],
             ] as const
-          ).map(([name, Icon]) => (
-            <button
-              key={name}
-              id={name === "Settings" ? "settings" : undefined}
-              aria-current={page === name ? "page" : undefined}
-              onClick={() => navigate(name)}
-            >
-              <Icon />
-              {name}
-            </button>
-          ))}
+          ).map(
+            ([name, Icon]) =>
+              (name !== "Automation" || access) && (
+                <button
+                  key={name}
+                  id={name === "Settings" ? "settings" : undefined}
+                  aria-current={page === name ? "page" : undefined}
+                  onClick={() => navigate(name)}
+                >
+                  <Icon />
+                  {name}
+                </button>
+              ),
+          )}
         </nav>
         <small role="status">
-          <HardDrive />
+          <Check />
           {initial.status}
         </small>
       </aside>
@@ -415,7 +442,17 @@ function Shell({ initial }: { initial: State }) {
           if (menu && e.currentTarget.scrollTop !== menu.top) popup(undefined);
         }}
       >
-        {page === "Running Apps" ? (
+        {(page === "Automation" || offer) && (
+          <Suspense>
+            <Automation
+              page={page === "Automation"}
+              items={items}
+              offer={offer}
+              blocked={blocked}
+            />
+          </Suspense>
+        )}
+        {page === "Automation" ? null : page === "Running Apps" ? (
           <Suspense fallback={<p role="status">Loading…</p>}>
             <RunningApps action={action} status={initial.status} />
           </Suspense>

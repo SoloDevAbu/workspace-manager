@@ -1,0 +1,66 @@
+.rules > header,
+.rule,
+.offer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.rules > header {
+  margin-bottom: 8px;
+}
+.rules > .check {
+  margin: 18px 0 32px;
+}
+.rules > h2 {
+  margin: 18px 0;
+}
+.rule {
+  padding: 18px 0;
+  border-top: 1px solid var(--line);
+}
+.rule svg {
+  color: var(--accent);
+  align-self: flex-start;
+  margin: 2px 4px;
+}
+.rule section {
+  flex: 1 1 210px;
+  overflow-wrap: anywhere;
+}
+.rule p {
+  margin-top: 4px;
+}
+.rule [role="switch"] {
+  min-width: 54px;
+  background: var(--side);
+}
+.rule [aria-checked="true"] {
+  color: var(--accent);
+  background: var(--wash);
+}
+.rules select {
+  height: auto;
+  display: block;
+  width: 100%;
+  padding: 10px;
+  margin-top: 5px;
+  border-radius: 8px;
+  background: var(--side);
+}
+.rules fieldset button {
+  padding: 8px 7px;
+}
+.offer {
+  position: fixed;
+  z-index: 4;
+  bottom: 20px;
+  right: 20px;
+  max-width: min(420px, 90vw);
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  padding: 14px;
+  box-shadow: 0 6px 30px #12122b22;
+  overflow-wrap: anywhere;
+}

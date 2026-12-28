@@ -48,6 +48,8 @@ impl From<&Workspace> for Entry {
 }
 #[derive(Default)]
 struct Index {
+    paused: Option<bool>,
+    request: bool,
     session: View,
     items: Vec<Entry>,
     theme: String,
@@ -99,7 +101,15 @@ impl Index {
     }
     fn menu(&self) -> Vec<(String, String)> {
         let mut rows = vec![
-            ("show".into(), "Open Workspace Manager".into()),
+            (
+                "show".into(),
+                if self.request {
+                    "Review automation request"
+                } else {
+                    "Open Workspace Manager"
+                }
+                .into(),
+            ),
             ("switch".into(), "Quick switcher".into()),
         ];
         let mut favorites: Vec<_> = self
@@ -130,6 +140,17 @@ impl Index {
         }
         if self.session.undo {
             rows.push(("undo".into(), "Undo Last Switch".into()))
+        }
+        if let Some(paused) = self.paused {
+            rows.push((
+                "pause".into(),
+                if paused {
+                    "Resume automation"
+                } else {
+                    "Pause automation"
+                }
+                .into(),
+            ))
         }
         for (id, name) in [
             ("capture", "Capture current desktop"),
@@ -171,7 +192,9 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
             .on_menu_event(|app, event| {
                 if let Some(action) = event.id().as_ref().strip_prefix("wm:") {
                     let action = action.strip_prefix("recent:").unwrap_or(action);
-                    if action == "quit" {
+                    if action == "pause" {
+                        crate::automation::toggle(app)
+                    } else if action == "quit" {
                         quit(app)
                     } else {
                         dispatch(app, action)
@@ -285,6 +308,9 @@ pub fn changed(app: &AppHandle, db: &Connection, item: Option<&Workspace>, delet
     if !enabled() {
         return;
     }
+    if deleted.is_some() {
+        let _ = crate::automation::reload(app, db);
+    }
     let state = app.state::<Access>();
     let (pruned, rebuild) = {
         let mut i = state.index.lock().unwrap();
@@ -379,7 +405,12 @@ pub async fn access_connect(window: WebviewWindow, events: Channel<String>) -> R
         let prefs = Preferences::load(db)?;
         app.state::<Access>().index.lock().unwrap().actions = Some(events);
         let result = apply(&app, db, prefs, true)?;
-        let _ = tray(&app);
+        if crate::automation::reload(&app, db).is_err() {
+            notify(&app, "events-failed")
+        }
+        if app.tray_by_id(TRAY).is_none() {
+            let _ = tray(&app);
+        }
         Ok(Settings {
             tray_available: app.state::<Access>().tray.load(Ordering::Acquire),
             ..result
@@ -520,7 +551,7 @@ fn dispatch(app: &AppHandle, action: &str) {
         notify(app, action)
     }
 }
-fn notify(app: &AppHandle, action: &str) {
+pub(crate) fn notify(app: &AppHandle, action: &str) {
     let channel = app.state::<Access>().index.lock().unwrap().actions.clone();
     if let Some(ch) = channel {
         let _ = ch.send(action.to_string());
@@ -731,6 +762,7 @@ pub fn lifecycle(app: &AppHandle, event: tauri::RunEvent) {
         }
     }
     if matches!(event, tauri::RunEvent::Exit) {
+        crate::automation::shutdown(app);
         super::detection::shutdown();
         let _ = app.global_shortcut().unregister_all();
         app.remove_tray_by_id(TRAY);
@@ -825,6 +857,7 @@ fn probe_windows(app: &AppHandle) -> Result<()> {
         sleep(Duration::from_secs(secs.min(3600)));
         println!("ACCESS_IDLE");
     }
+    crate::automation::probe(&main)?;
     press(direct)?;
     wait(&|| main.is_visible().unwrap_or(false) && state.reviewed.load(Ordering::Acquire))?;
     println!("ACCESS_REVIEW_OK");
@@ -833,6 +866,35 @@ fn probe_windows(app: &AppHandle) -> Result<()> {
         return Err(BAD);
     }
     Ok(())
+}
+
+pub fn pending(app: &AppHandle, request: bool) {
+    let state = app.state::<Access>();
+    let mut i = state.index.lock().unwrap();
+    if i.request != request {
+        i.request = request;
+        drop(i);
+        let _ = tray(app);
+    }
+}
+pub fn automation_menu(app: &AppHandle, paused: Option<bool>) {
+    let state = app.state::<Access>();
+    let mut i = state.index.lock().unwrap();
+    if i.paused != paused {
+        i.paused = paused;
+        drop(i);
+        let _ = tray(app);
+    }
+}
+pub fn occupied(app: &AppHandle) -> bool {
+    let a = app.state::<Access>();
+    a.quitting.load(Ordering::Acquire)
+        || a.draft.load(Ordering::Acquire)
+        || a.recording.load(Ordering::Acquire)
+        || a.opening.load(Ordering::Acquire)
+        || app
+            .get_webview_window("quick")
+            .is_some_and(|w| w.is_visible().unwrap_or(true))
 }
 
 #[cfg(test)]
