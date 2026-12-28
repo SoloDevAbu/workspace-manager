@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Search, ChevronDown, AppWindow } from "lucide-react";
+import { Search, ChevronDown, AppWindow } from "./icons";
 import { detectRunning, requestAccessibility } from "./native";
 import {
   filterApps,

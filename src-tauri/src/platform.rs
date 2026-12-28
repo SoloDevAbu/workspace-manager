@@ -70,11 +70,18 @@ impl Rect {
     }
 }
 
+// Prevent control and directional override characters from obscuring launch targets.
+pub(crate) fn obscures_target(c: char) -> bool {
+    c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
+}
 pub fn fingerprint(value: &str) -> String {
     use sha2::{Digest, Sha256};
+    hex_digest(&Sha256::digest(value.as_bytes()))
+}
+pub(crate) fn hex_digest(bytes: &[u8]) -> String {
     use std::fmt::Write;
     let mut digest = String::with_capacity(64);
-    for b in Sha256::digest(value.as_bytes()) {
+    for b in bytes {
         write!(digest, "{b:02x}").unwrap();
     }
     digest

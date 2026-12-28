@@ -189,30 +189,73 @@ struct Version {
     image: Option<Image>,
     resources: Vec<Resource>,
 }
-impl Version {
-    fn read(db: &Connection, id: Uuid) -> Result<Self> {
-        let w = workspace::existing(db, id)?;
-        let image = if let Some(s) = w.layout {
-            let (body, paths): (String, String) = db
-                .query_row(
-                    "SELECT body,locators FROM layouts WHERE snapshot=? AND version=1",
+// Copy bounded raw rows under the store lock. Decoding, validation and
+// serialization of a whole export belong on the worker after releasing it.
+struct Stored {
+    item: Workspace,
+    layout: Option<(String, String)>,
+    resources: String,
+}
+impl Stored {
+    fn fetch(db: &Connection, item: Workspace) -> Result<Self> {
+        let layout = item
+            .layout
+            .as_ref()
+            .map(|s| {
+                db.query_row(
+                    "SELECT body,locators FROM layouts WHERE snapshot=? AND version=1
+             AND length(CAST(body AS BLOB))<=16777216 AND length(CAST(locators AS BLOB))<=4194304",
                     [s.id.to_string()],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
-                .map_err(|_| DB)?;
-            Some(Image {
+            })
+            .transpose()
+            .map_err(|_| DB)?;
+        let resources = db
+            .query_row(
+                "SELECT body FROM resource_lists WHERE owner=?",
+                [item.id.to_string()],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|_| DB)?
+            .unwrap_or_else(|| "[]".into());
+        Ok(Self {
+            item,
+            layout,
+            resources,
+        })
+    }
+    fn decode(self) -> Result<Version> {
+        let image = if let (Some(s), Some((body, paths))) = (self.item.layout, self.layout) {
+            let i = Image {
                 layout: decode(&body)?,
                 paths: decode(&paths)?,
                 captured: s.captured,
-            })
+            };
+            if i.counts() != (s.apps, s.windows) {
+                return Err(BAD);
+            }
+            Some(i)
         } else {
             None
         };
-        Ok(Self {
-            data: w.data,
+        let resources: Vec<Resource> = decode(&self.resources)?;
+        if resources.len() != self.item.resources {
+            return Err(BAD);
+        }
+        Ok(Version {
+            data: self.item.data,
             image,
-            resources: resources::read(db, id)?,
+            resources,
         })
+    }
+}
+impl Version {
+    fn read(db: &Connection, id: Uuid) -> Result<Self> {
+        let v = Stored::fetch(db, workspace::existing(db, id)?)?.decode()?;
+        resources::validate(&v.resources)?;
+        Ok(v)
     }
     fn digest(&self) -> Result<String> {
         Ok(fingerprint(&json(&(
@@ -226,6 +269,9 @@ impl Version {
         if let Some(i) = &self.image {
             i.validate()?;
         }
+        self.write_validated(db, replace)
+    }
+    fn write_validated(&self, db: &Connection, replace: Option<Uuid>) -> Result<Workspace> {
         let data = self.data.clone();
         let change = if let Some(id) = replace {
             retain(db, id, None)?;
@@ -413,8 +459,16 @@ pub fn revert(
 // process and selected window. Never inspect or save the surrounding desktop.
 #[cfg(debug_assertions)]
 pub fn fixture_roundtrip(db: &Connection, id: Uuid) -> Result<()> {
-    let file = archive::Archive::parse(&archive::export(db, Some(vec![id]))?)?;
-    let mut isolated = crate::database::initialize(":memory:".as_ref()).map_err(|_| DB)?;
+    let root = std::path::Path::new(db.path().ok_or(DB)?)
+        .parent()
+        .ok_or(DB)?
+        .join("recovered");
+    std::fs::create_dir(&root).map_err(|_| DB)?;
+    let path = root.join("smoke.sqlite");
+    let archive = root.join("controlled.wmb");
+    archive::Batch::collect(db, Some(vec![id]))?.save(&archive)?;
+    let file = archive::open(&archive)?;
+    let mut isolated = crate::database::initialize(&path).map_err(|_| DB)?;
     let summary = file.summary(&isolated)?;
     file.import(
         &mut isolated,
@@ -442,12 +496,31 @@ pub fn fixture_roundtrip(db: &Connection, id: Uuid) -> Result<()> {
         .ok_or(BAD)?
         .id;
     recovery::record(&isolated, image)?;
+    drop(isolated);
+    let mut isolated = crate::database::initialize(&path).map_err(|_| DB)?;
     if !recovery::begin(&mut isolated)? {
         return Err(BAD);
     }
     let key = recovery::state(&isolated)?.pending.ok_or(BAD)?;
-    let restored = recovery::recover(&mut isolated, key, vec![first], "Recovered fixture".into())?;
+    let restored = recovery::recover(
+        &mut isolated,
+        key,
+        vec![first],
+        "Recovered fixture".into(),
+        true,
+    )?;
     restore::read(&isolated, restored.layout.ok_or(BAD)?.id)?;
+    // Leave only the recovered arrangement for the next independent smoke
+    // process. Keep the synthetic display preferences and workspace label.
+    workspace::apply(&mut isolated, Change::Delete { id: w.id })?;
+    workspace::apply(
+        &mut isolated,
+        Change::Edit {
+            id: restored.id,
+            data: w.data,
+        },
+    )?;
+    workspace::load(db)?.prefs.save(&mut isolated)?;
     Ok(())
 }
 #[cfg(test)]

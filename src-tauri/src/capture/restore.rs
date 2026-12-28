@@ -127,7 +127,7 @@ fn windows_key(path: &str, file: Option<&str>) -> bool {
     let tail = &path[3..];
     !tail
         .chars()
-        .any(|c| c.is_control() || "/:\"<>|?*".contains(c))
+        .any(|c| crate::platform::obscures_target(c) || "/:\"<>|?*".contains(c))
         && tail
             .split('\\')
             .all(|s| !s.is_empty() && !s.ends_with([' ', '.']))
@@ -715,6 +715,7 @@ mod tests {
         for p in [
             r"\\host\Editor.exe",
             r"C:\..\Editor.exe",
+            "C:\\Tools\u{202e}\\Editor.exe",
             r"C:\x:Editor.exe",
             r"C:\evil.cmd",
             r"C:\Editor.exe /q",

@@ -13,7 +13,7 @@ import {
   List,
   Folder,
   Check,
-} from "lucide-react";
+} from "./icons";
 import {
   select,
   update,

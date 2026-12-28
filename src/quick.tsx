@@ -1,6 +1,6 @@
 import { createRoot } from "react-dom/client";
 import { useState, useRef, useMemo, useEffect, useLayoutEffect } from "react";
-import { Search, Star } from "lucide-react";
+import { Search, Star } from "./icons";
 import {
   quickAction,
   quickList,

@@ -12,6 +12,7 @@ import {
   type Limits,
   type Previous,
   type Revision,
+  type Resource,
   type Layout,
   type ProtectionInfo,
 } from "./native";
@@ -93,6 +94,7 @@ export default function Protection({
   const [restore, activate] = useState<Workspace>();
   const [chosen, pick] = useState<string[]>(id ? [id] : []);
   const [archive, read] = useState<ArchivePreview>();
+  const [inspected, inspect] = useState<{ index: number; rows: Resource[] }>();
   const [choices, choose] = useState<Choice[]>([]);
   const [settings, include] = useState(false);
   const [confirm, ask] = useState<{
@@ -618,8 +620,8 @@ export default function Protection({
                             </select>
                           </header>
                           <p>
-                            {w.windows} windows · {w.resources.length} resources
-                            · {w.rules} rules
+                            {w.windows} windows · {w.resources} resources ·{" "}
+                            {w.rules} rules
                           </p>
                           {w.existing && (
                             <small>Existing workspace · {w.existing}</small>
@@ -630,40 +632,63 @@ export default function Protection({
                               local paths.
                             </p>
                           )}
-                          {w.resources.map((r, j) => (
-                            <div key={j}>
-                              <small>
-                                {r.kind} ·{" "}
-                                {j in c.edits
-                                  ? (c.edits[j] ?? "Omitted")
-                                  : r.target}
-                              </small>
-                              {r.kind !== "Website" && (
+                          {w.resources > 0 && (
+                            <button
+                              aria-expanded={inspected?.index === i}
+                              onClick={() =>
+                                inspected?.index === i
+                                  ? inspect(undefined)
+                                  : run(async () =>
+                                      inspect({
+                                        index: i,
+                                        rows: await protect("Inspect", {
+                                          token: archive.token,
+                                          index: i,
+                                        }),
+                                      }),
+                                    )
+                              }
+                            >
+                              Review resources
+                            </button>
+                          )}
+                          {inspected?.index === i &&
+                            inspected.rows.map((r, j) => (
+                              <div key={j}>
+                                <small>
+                                  {r.kind} ·{" "}
+                                  {j in c.edits
+                                    ? (c.edits[j] ?? "Omitted")
+                                    : r.target}
+                                </small>
+                                {r.kind !== "Website" && (
+                                  <button
+                                    onClick={() =>
+                                      run(async () => {
+                                        const path = await chooseResource(
+                                          r.kind,
+                                        );
+                                        if (path)
+                                          choice(i, {
+                                            edits: { ...c.edits, [j]: path },
+                                          });
+                                      })
+                                    }
+                                  >
+                                    Relocate
+                                  </button>
+                                )}
                                 <button
                                   onClick={() =>
-                                    run(async () => {
-                                      const path = await chooseResource(r.kind);
-                                      if (path)
-                                        choice(i, {
-                                          edits: { ...c.edits, [j]: path },
-                                        });
+                                    choice(i, {
+                                      edits: { ...c.edits, [j]: null },
                                     })
                                   }
                                 >
-                                  Relocate
+                                  Omit
                                 </button>
-                              )}
-                              <button
-                                onClick={() =>
-                                  choice(i, {
-                                    edits: { ...c.edits, [j]: null },
-                                  })
-                                }
-                              >
-                                Omit
-                              </button>
-                            </div>
-                          ))}
+                              </div>
+                            ))}
                         </section>
                       );
                     })}
@@ -751,6 +776,7 @@ export default function Protection({
                               edits: {},
                             })),
                           );
+                          inspect(undefined);
                           read(file);
                         })
                       }

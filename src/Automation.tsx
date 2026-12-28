@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { Clock3, Plus } from "lucide-react";
+import { Clock3, Plus } from "./icons";
 import { automation, type Spec, type RuleAction } from "./native";
 import { Restore } from "./Restore";
 import type { Workspace } from "./model";

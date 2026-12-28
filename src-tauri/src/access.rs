@@ -569,6 +569,7 @@ pub(crate) fn notify(app: &AppHandle, action: &str) {
     }
 }
 fn open(app: &AppHandle) -> tauri::Result<()> {
+    let start = probe().then(std::time::Instant::now);
     let Some(main) = app.get_webview_window("main") else {
         return Ok(());
     };
@@ -592,6 +593,9 @@ fn open(app: &AppHandle) -> tauri::Result<()> {
     place(&main, &w)?;
     w.show()?;
     w.set_focus()?;
+    if let Some(t) = start {
+        println!("ACCESS_SHOW {}", t.elapsed().as_micros());
+    }
     if let Some((ch, data)) = refresh {
         ch.send(data)?
     }

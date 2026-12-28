@@ -241,3 +241,5 @@ The Linux WebKit debug smoke measured 1.276 s through navigation and exit, 106.6
 | Total | 106,068 | 110,377 | 111,800 |
 
 Phase 10 left 113 base bytes. The first build measured 98,527 including the new panel in base. Reusing icons and splitting only the dedicated dynamic module and CSS keeps the existing guards. The total adds the same 4,800-byte allowance to 107,000. No new frontend dependency. Only 96 base bytes remain, so profile shared code before further additions.
+
+See the [Phase 11.1 audit](audit-11.1.md) for the archive, idle, editor, startup, switching and asset comparisons and limits of the measurements.

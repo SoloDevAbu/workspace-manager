@@ -154,7 +154,7 @@ async function setup(page: Page, recovery = false) {
                     items: [
                       {
                         name,
-                        resources: [r],
+                        resources: 1,
                         windows: 2,
                         rules: 1,
                         conflict: id,
@@ -164,6 +164,8 @@ async function setup(page: Page, recovery = false) {
                     ],
                   },
                 };
+              case "Inspect":
+                return [r];
               case "Import":
                 throw "Rejected " + action.choices[0].decision;
               case "Cancel":
@@ -206,6 +208,9 @@ test("version preview, stale confirmation, export and import decisions", async (
   await expect(page).toHaveTitle("Export");
   await click("Open backup…");
   await expect(page.getByText(/Rules import disabled/)).toBeVisible();
+  await expect(page.getByText(/example.invalid/)).toHaveCount(0);
+  await click("Review resources");
+  await expect(page.getByText(/example.invalid/)).toBeVisible();
   await page.getByLabel("Action for Development").selectOption("Replace");
   if (process.env.PROTECTION_SCREENSHOT)
     await page.screenshot({ path: "docs/screenshots/backup.png" });

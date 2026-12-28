@@ -125,7 +125,11 @@ fn main() {
     if smoke_mode() {
         context.config_mut().identifier.push_str(".probe")
     }
-    access::builder()
+    let builder = access::builder();
+    if let Some(t) = BOOT.get() {
+        println!("AUDIT_BUILDER {}", t.elapsed().as_micros());
+    }
+    builder
         .manage(Store::default())
         .setup(|_| {
             if let Some(t) = BOOT.get() {

@@ -1,12 +1,5 @@
 import { useState } from "react";
-import {
-  AppWindow,
-  Folder,
-  BookOpen,
-  CodeXml,
-  Layers3,
-  Search,
-} from "lucide-react";
+import { AppWindow, Folder, BookOpen, CodeXml, Layers3, Search } from "./icons";
 import {
   getResources,
   saveResources,

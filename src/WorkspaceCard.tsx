@@ -1,7 +1,7 @@
 import { Restore } from "./Restore";
 import { count } from "./model";
 import { memo, type RefObject } from "react";
-import { Ellipsis, Star } from "lucide-react";
+import { Ellipsis, Star } from "./icons";
 import type { Workspace, Change, Preferences } from "./model";
 import { Badge } from "./Badge";
 import type { Modal } from "./WorkspaceDialog";

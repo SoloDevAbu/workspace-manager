@@ -102,7 +102,7 @@ jobs:
             format: nsis
             ext: exe
             host: x86_64-pc-windows-msvc
-          - os: macos-15
+          - os: macos-26
             format: dmg
             ext: dmg
             host: aarch64-apple-darwin

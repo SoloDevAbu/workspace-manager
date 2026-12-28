@@ -358,7 +358,7 @@ export type ArchivePreview = {
       existing: string | null;
       apps: number;
       windows: number;
-      resources: Resource[];
+      resources: number;
       rules: number;
       incompatible: boolean;
     }[];
@@ -384,6 +384,7 @@ type Action = {
   Checkpoint: [{ key: string }, Layout];
   Recover: [{ key: string; selection: string[]; name: string }, Workspace];
   Open: [object, ArchivePreview];
+  Inspect: [{ token: string; index: number }, Resource[]];
   Export: [{ ids: string[] | null }, void];
   Import: [{ token: string; choices: Choice[]; settings: boolean }, number];
   Cancel: [{ token: string }, void];

@@ -4,7 +4,7 @@ import { Restore } from "./Restore";
 import { nativeDesktop } from "./native";
 import { Saved } from "./Capture";
 import { useEffect, useRef, useState } from "react";
-import { Check, X } from "lucide-react";
+import { Check, X } from "./icons";
 import {
   blank,
   colors,

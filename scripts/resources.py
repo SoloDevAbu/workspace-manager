@@ -12,7 +12,8 @@ def startup(output, label):
              (line.split() for line in output.splitlines() if line.startswith("AUDIT_"))}
     values = [round(marks["AUDIT_" + key], 2)
               for key in ("WEBVIEW", "HEALTH", "SQL", "LOAD", "RENDER")]
-    print(f"::notice::{label} ms [window ready, health entry, SQLite, records, React] {values}")
+    print(f"::notice::{label} ms [window ready, health entry, SQLite, records, React] {values}, "
+          f"context and builder {marks['AUDIT_BUILDER']:.2f} ms")
 
 
 def children_rss(process):
@@ -85,6 +86,11 @@ def restart(command, env):
             raise SystemExit(f"::error::Only {len(samples)} switcher opens completed")
         print(f"::notice::Shortcut dispatch to switcher frame ms cold {samples[0]}, "
               f"warm median {median(samples[1:]):.2f}, max {max(samples[1:])}")
+        show = [int(line.split()[-1]) / 1000 for line in lines if line.startswith("ACCESS_SHOW ")]
+        if len(show) == len(samples):
+            slow = max(range(1, len(samples)), key=samples.__getitem__)
+            print(f"::notice::Quick host open through focus ms warm median {median(show[1:]):.2f}, "
+                  f"host portion of slowest warm sample {show[slow]:.2f}")
         valid = [row for row in checkpoints[1:] if row]
         if len(valid) > 1:
             print(f"::notice::Switcher host MiB, handles or FDs, children MiB {valid[0][2:]} to {valid[-1][2:]}")
