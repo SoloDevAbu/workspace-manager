@@ -151,8 +151,9 @@ export function Resources({
             </select>
           </header>
           <p>
-            Open in order before restoring windows. Reuse running apps when
-            possible.
+            {rows.length
+              ? "Open in order, reusing apps when possible. Select a resource to edit it."
+              : "Choose Add Resource to include an app, file, folder or website."}
           </p>
           <fieldset disabled={busy}>
             {rows.map((v, i) => {
@@ -182,7 +183,8 @@ export function Resources({
                       <span>
                         {i + 1}. {name}
                         <small>
-                          {v.kind} · {v.delay}s{" "}
+                          {v.kind} ·{" "}
+                          {v.delay ? v.delay + "s delay" : "No delay"}
                           {v.missing && " · Missing — relocate"}
                         </small>
                       </span>
@@ -197,12 +199,23 @@ export function Resources({
                           aria-label={
                             (step < 0 ? "Move up " : "Move down ") + name
                           }
-                          onClick={() => {
+                          title={step < 0 ? "Move up" : "Move down"}
+                          onClick={(e) => {
+                            // Keep keyboard focus on the moved resource, even at an edge.
+                            const row =
+                              e.currentTarget.closest("fieldset")?.children[j];
                             const copy = rows.slice();
                             copy[i] = rows[j];
                             copy[j] = v;
                             set(copy);
                             edit(-1);
+                            requestAnimationFrame(() =>
+                              row
+                                ?.querySelector<HTMLButtonElement>(
+                                  "[aria-expanded]",
+                                )
+                                ?.focus(),
+                            );
                           }}
                         >
                           {step < 0 ? "↑" : "↓"}

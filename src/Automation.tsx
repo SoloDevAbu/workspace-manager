@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
-import { Clock3, Plus } from "./icons";
+import { Plus } from "./icons";
+import { Badge } from "./Badge";
 import { automation, type Spec, type RuleAction } from "./native";
 import { Restore } from "./Restore";
 import type { Workspace } from "./model";
@@ -194,8 +195,13 @@ function Rules({ items }: { items: Workspace[] }) {
         const w = items.find((w) => w.id === r.owner);
         const enabled = r.spec.enabled;
         return (
-          <div className="rule" key={r.id}>
-            <Clock3 />
+          <div
+            className="rule"
+            key={r.id}
+            role="group"
+            aria-label={w?.name + " · " + summary(r.spec)}
+          >
+            {w && <Badge item={w} />}
             <section>
               <strong>{w?.name}</strong>
               <p>
@@ -229,6 +235,7 @@ function Rules({ items }: { items: Workspace[] }) {
               disabled={
                 busy || paused || !enabled || !(w?.layout || w?.resources)
               }
+              title="Test this rule with confirmation"
               onClick={() => change({ kind: "Test", id: r.id })}
             >
               Test
@@ -261,7 +268,7 @@ function Rules({ items }: { items: Workspace[] }) {
           ref={(d) => {
             if (d && !d.open) d.showModal();
           }}
-          onCancel={() => edit(undefined)}
+          onCancel={(e) => (busy ? e.preventDefault() : edit(undefined))}
         >
           <form
             onSubmit={(e) => {
@@ -321,6 +328,9 @@ function Rules({ items }: { items: Workspace[] }) {
                   </button>
                 ))}
               </fieldset>
+            )}
+            {s.trigger === "Weekly" && !s.days && (
+              <p role="status">Choose at least one day.</p>
             )}
             {s.trigger === "Once" && (
               <label>
@@ -386,7 +396,11 @@ function Rules({ items }: { items: Workspace[] }) {
                   Delete rule
                 </button>
               )}
-              <button type="button" onClick={() => edit(undefined)}>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => edit(undefined)}
+              >
                 Cancel
               </button>
               <button

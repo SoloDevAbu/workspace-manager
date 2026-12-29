@@ -41,7 +41,11 @@ export type Workspace = Draft & {
   created: number;
   modified: number;
 };
-export type Dashboard = { items: Workspace[]; prefs: Preferences };
+export type Dashboard = {
+  items: Workspace[];
+  prefs: Preferences;
+  guided?: boolean;
+};
 export type Change =
   | { kind: "create"; data: Draft }
   | { kind: "edit"; id: string; data: Draft }
@@ -102,21 +106,28 @@ export function update(
     return [...items, item];
   return items.map((w) => (w.id === item.id ? item : w));
 }
-export function validate(data: Draft, items: Workspace[], id?: string) {
+export function validate(
+  data: Draft,
+  items: Workspace[],
+  id?: string,
+): { field: "name" | "description"; message: string } | undefined {
   const name = data.name.trim();
   if (!name || [...name].length > 80 || /\p{Cc}/u.test(name))
-    return "Enter a name of 1 to 80 characters.";
+    return { field: "name", message: "Enter a name of 1 to 80 characters." };
   if (
     [...data.description.trim()].length > 500 ||
     /\p{Cc}/u.test(data.description.trim().replaceAll("\n", ""))
   )
-    return "Use up to 500 characters without control characters.";
+    return {
+      field: "description",
+      message: "Use up to 500 characters without control characters.",
+    };
   if (
     items.some(
       (w) => w.id !== id && w.name.toLowerCase() === name.toLowerCase(),
     )
   )
-    return "Name already in use";
+    return { field: "name", message: "Name already in use" };
 }
 
 export function count(n: number, label: string) {

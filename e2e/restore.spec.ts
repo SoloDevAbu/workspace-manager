@@ -21,6 +21,7 @@ test("restore confirmation is explicit and single use, with retry and cancellati
     Object.assign(window, {
       isTauri: true,
       __TAURI_INTERNALS__: {
+        transformCallback: () => 1,
         invoke: (
           command: string,
           args: {
@@ -31,6 +32,12 @@ test("restore confirmation is explicit and single use, with retry and cancellati
           },
         ) => {
           switch (command) {
+            case "access_connect":
+              return Promise.resolve({
+                config: { keys: { switch: "Ctrl+Alt+K" }, tray: true },
+                failed: [],
+                tray_available: true,
+              });
             case "health":
               return Promise.resolve([
                 "Windows",
@@ -146,13 +153,13 @@ test("restore confirmation is explicit and single use, with retry and cancellati
   await click("Restore");
   await expect(page.getByText("Restore incomplete")).toBeVisible();
   if (process.env.RESTORE_SCREENSHOT)
-    await page.screenshot({ path: "docs/screenshots/restore.png" });
+    await page.screenshot({ path: "docs/screenshots/phase12/restore.png" });
   await click("Done");
   await click("Restore");
   await click("Allow launch and retry");
   await expect(page.getByText("Restore complete")).toBeVisible();
   if (process.env.RESTORE_SCREENSHOT)
-    await page.screenshot({ path: "docs/screenshots/restored.png" });
+    await page.screenshot({ path: "docs/screenshots/phase12/restored.png" });
   await click("Done");
   await click("Design studio");
   const route = page.getByRole("combobox", { name: "Display 2" });
@@ -160,7 +167,7 @@ test("restore confirmation is explicit and single use, with retry and cancellati
   await page.getByText("2 · 1080×1920").click();
   await expect(page.getByText(/Portrait/)).toBeVisible();
   if (process.env.MONITOR_SCREENSHOT)
-    await page.screenshot({ path: "docs/screenshots/monitors.png" });
+    await page.screenshot({ path: "docs/screenshots/phase12/monitors.png" });
   await route.selectOption("0");
   await click("Restore");
   await expect(page.getByText("Restoring windows…")).toBeVisible();

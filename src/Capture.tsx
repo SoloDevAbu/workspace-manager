@@ -51,12 +51,13 @@ export function Capture({
             cancel();
             setScan(undefined);
             set(new Set());
-            warn("Preview expired");
+            warn("Preview expired. Scan again to choose windows.");
           }, 300000);
         } else cancel();
       },
       () => {
-        if (active) warn("Scan failed");
+        if (active)
+          warn("Couldn’t read the desktop. Check window access and try again.");
       },
     );
     return () => {
@@ -102,9 +103,9 @@ export function Capture({
         </button>
       </header>
       <p>
-        {item?.name ?? "New workspace"} · Preview expires in 5 minutes. Saves
-        selected apps, executable locations and display geometry locally. Titles
-        stay private.
+        {item?.name ?? "New workspace"} · Review within 5 minutes. Selected
+        apps, executable locations and window geometry stay on this device.
+        Window titles aren’t saved.
       </p>
       {error && (
         <p role="alert">
@@ -143,6 +144,7 @@ export function Capture({
             ) : (
               <>
                 <button
+                  title="Include every app, even when filtered"
                   onClick={() =>
                     set(new Set<object>(apps.flatMap<object>(rows)))
                   }
@@ -178,6 +180,7 @@ export function Capture({
                 <label>
                   Workspace name
                   <input
+                    autoFocus
                     value={name}
                     maxLength={80}
                     onChange={(e) => rename(e.target.value)}
@@ -186,7 +189,8 @@ export function Capture({
               )}
               {item?.layout && (
                 <p className="guidance">
-                  This replaces the saved layout permanently.
+                  This replaces the saved layout. Configured resources stay the
+                  same.
                 </p>
               )}
               {(report.access === "Limited" ||
@@ -240,7 +244,11 @@ export function Saved({ item, finish }: { item: Workspace; finish: Finish }) {
   }, [key]);
   return (
     <section>
-      {error && <p role="alert">Layout unavailable</p>}
+      {error && (
+        <p role="alert">
+          Layout unavailable. Reopen this workspace and try again.
+        </p>
+      )}
       {data ? (
         <>
           <strong>
@@ -290,7 +298,7 @@ export function Saved({ item, finish }: { item: Workspace; finish: Finish }) {
           ))}
           <button
             type="button"
-            className="danger"
+            className={remove ? "danger" : "delete-layout"}
             onClick={() => {
               if (!remove) ask(true);
               else
@@ -299,6 +307,11 @@ export function Saved({ item, finish }: { item: Workspace; finish: Finish }) {
           >
             {remove ? "Confirm layout deletion" : "Delete layout"}
           </button>
+          {remove && (
+            <button type="button" onClick={() => ask(false)}>
+              Keep layout
+            </button>
+          )}
         </>
       ) : (
         !error && "Loading layout…"

@@ -320,7 +320,6 @@ pub struct Outcome {
     #[serde(skip)]
     pub trace: switching::Trace,
     pub session: switching::View,
-    #[serde(skip)]
     pub activated: bool,
     #[serde(skip)]
     pub placement: Duration,

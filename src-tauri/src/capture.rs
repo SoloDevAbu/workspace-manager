@@ -311,6 +311,7 @@ pub(crate) fn duplicate(db: &Connection, source: Uuid, dest: Uuid) -> Result<()>
 
 pub mod editor;
 pub mod monitors;
+pub mod preview;
 pub mod protection;
 pub mod restore;
 pub mod switching;

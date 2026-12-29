@@ -43,7 +43,7 @@ const Layer = memo(function Layer({
       title={t.label}
       data-id={t.id}
     >
-      <i>{t.letter}</i>
+      <i aria-hidden="true">{t.letter}</i>
       <span>
         {t.label}
         <small>{t.lock || "Display " + display}</small>
@@ -235,22 +235,28 @@ export default function Editor({ layout, item, finish, close }: Props) {
       <header>
         <div>
           <h2>Layout editor</h2>
-          <span>
+          <span title={item.name}>
             {item.name}
             {dirty ? " •" : ""}
           </span>
         </div>
         <div className="history">
-          <button disabled={controls || at === 0} onClick={() => undo(-1)}>
+          <button
+            title="Undo (Ctrl/⌘ Z)"
+            disabled={controls || at === 0}
+            onClick={() => undo(-1)}
+          >
             ↶ Undo
           </button>
           <button
+            title="Redo (Ctrl/⌘ Shift Z)"
             disabled={controls || at === history.length - 1}
             onClick={() => undo(1)}
           >
             ↷ Redo
           </button>
           <button
+            title="Return to the saved layout"
             disabled={controls || !dirty}
             onClick={() => commit(original)}
           >
@@ -273,6 +279,7 @@ export default function Editor({ layout, item, finish, close }: Props) {
           </button>
           <button
             className="primary"
+            title="Save layout (Ctrl/⌘ S)"
             disabled={controls || !dirty || !!mode}
             onClick={() => void save()}
           >
@@ -461,7 +468,7 @@ export default function Editor({ layout, item, finish, close }: Props) {
           )}
         </section>
       </div>
-      <footer>
+      <footer inert={controls}>
         <label className="check">
           <input
             type="checkbox"

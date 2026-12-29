@@ -16,7 +16,8 @@ import {
 } from "./model";
 import { Badge, symbols } from "./Badge";
 export type Modal =
-  { mode: "Create" } | { mode: "Edit" | "Delete" | "Details"; item: Workspace };
+  | { mode: "Create"; draft?: Draft }
+  | { mode: "Edit" | "Delete" | "Details"; item: Workspace };
 export function WorkspaceDialog({
   modal,
   finish,
@@ -45,7 +46,7 @@ export function WorkspaceDialog({
           icon: w.icon,
           favorite: w.favorite,
         }
-      : blank,
+      : (modal.mode === "Create" && modal.draft) || blank,
   );
   const ref = useRef<HTMLDialogElement>(null);
   const [attempt, setAttempt] = useState(false);
@@ -59,6 +60,7 @@ export function WorkspaceDialog({
     remove = mode === "Delete";
   return (
     <dialog
+      className={details ? "workspace-info" : "workspace-form"}
       ref={ref}
       onCancel={(e) => {
         e.preventDefault();
@@ -74,6 +76,11 @@ export function WorkspaceDialog({
           if (remove && w) return submit({ kind: "delete", id: w.id });
           if (issue) {
             setAttempt(true);
+            ref.current
+              ?.querySelector<HTMLElement>(
+                issue.field === "description" ? "textarea" : "input",
+              )
+              ?.focus();
             return;
           }
           submit(
@@ -124,6 +131,10 @@ export function WorkspaceDialog({
               Name
               <input
                 autoFocus
+                aria-invalid={attempt && issue?.field === "name"}
+                aria-describedby={
+                  attempt && issue?.field === "name" ? "issue" : undefined
+                }
                 value={data.name}
                 onChange={(e) => set({ ...data, name: e.target.value })}
                 placeholder="Workspace name"
@@ -133,6 +144,12 @@ export function WorkspaceDialog({
               Description <small>Optional</small>
               <textarea
                 rows={3}
+                aria-invalid={attempt && issue?.field === "description"}
+                aria-describedby={
+                  attempt && issue?.field === "description"
+                    ? "issue"
+                    : undefined
+                }
                 value={data.description}
                 onChange={(e) => set({ ...data, description: e.target.value })}
                 placeholder="What do you use this workspace for?"
@@ -182,7 +199,11 @@ export function WorkspaceDialog({
             </label>
           </>
         )}
-        {(error || (attempt && issue)) && <p role="alert">{error || issue}</p>}
+        {(error || (attempt && issue)) && (
+          <p role="alert" id="issue">
+            {error || issue?.message}
+          </p>
+        )}
         <footer>
           {!details && (
             <button type="button" disabled={busy} onClick={close}>

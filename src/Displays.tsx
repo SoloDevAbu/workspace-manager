@@ -32,6 +32,7 @@ export function MapView({
             <g key={i}>
               <rect
                 {...b}
+                rx={Math.min(b.width, b.height) / 18}
                 fill="currentColor"
                 fillOpacity={screens[i]?.primary ? 0.19 : 0.06}
                 stroke="currentColor"
@@ -122,8 +123,8 @@ export function Displays({
         ))}
         {m && (
           <small>
-            Overrides apply to this restore only. Shared displays tile normal
-            windows by source screen.
+            Changes apply to this restore only. When displays share a
+            destination, normal windows tile by source display.
           </small>
         )}
       </section>
