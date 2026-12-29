@@ -35,6 +35,39 @@ pub enum Target {
     Existing { id: Uuid, replace: Option<Uuid> },
 }
 
+// Apply the domain limits during deserialization as well as validation.
+// A small untrusted JSON value can otherwise expand into a very large Vec.
+fn bounded<'de, D, T, const N: usize>(deserializer: D) -> std::result::Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    struct Rows<T, const N: usize>(std::marker::PhantomData<T>);
+    impl<'de, T: Deserialize<'de>, const N: usize> serde::de::Visitor<'de> for Rows<T, N> {
+        type Value = Vec<T>;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            write!(f, "at most {N} records")
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut seq: A,
+        ) -> std::result::Result<Vec<T>, A::Error> {
+            let mut values = Vec::new();
+            while values.len() < N {
+                match seq.next_element()? {
+                    Some(v) => values.push(v),
+                    None => return Ok(values),
+                }
+            }
+            if seq.next_element::<serde::de::IgnoredAny>()?.is_some() {
+                return Err(serde::de::Error::invalid_length(N + 1, &self));
+            }
+            Ok(values)
+        }
+    }
+    deserializer.deserialize_seq(Rows::<T, N>(std::marker::PhantomData))
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Layout {
@@ -42,7 +75,9 @@ pub struct Layout {
     units: String,
     access: Access,
     issues: HashSet<Issue>,
+    #[serde(deserialize_with = "bounded::<_, _, 128>")]
     displays: Vec<Screen>,
+    #[serde(deserialize_with = "bounded::<_, _, 4096>")]
     apps: Vec<App>,
 }
 #[derive(Serialize, Deserialize)]
@@ -63,6 +98,7 @@ struct App {
     name: Option<String>,
     identity: Option<String>,
     kind: Kind,
+    #[serde(deserialize_with = "bounded::<_, _, 4096>")]
     windows: Vec<Placement>,
 }
 #[derive(Serialize, Deserialize)]

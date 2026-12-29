@@ -185,3 +185,11 @@ An empty library without a completed guide shows Getting started. Skip or choose
 Grid cards observe visibility and request up to twelve snapshot UUIDs per call. The main-window-only command reads bounded layout bodies by primary key on a worker. It releases the database before projecting saved geometry. The query omits launch locators. Each response contains only monitor and window rectangles in a 240 × 100 coordinate space. Windows are clipped to displays, deduplicated and capped at 24 visible fragments. Tiny rectangles can disappear. Missing snapshots, bodies over 512 KiB and unsupported display counts outside 1–16 degrade to a text fallback. Counts come from the original summary.
 
 The frontend caches up to 96 drawings by immutable snapshot ID for the lifetime of the WebView. Layout replacement generates a new key. Unmounted cards stop observing. List view skips the preview component entirely. Opening details still reads the full selected snapshot and uses current monitor mapping. No live desktop scan, new tables, capabilities or persistent thumbnail cache are needed.
+
+## Candidate boundaries
+
+A Tauri navigation plugin checks the origin and entry path for each local WebView. The dashboard accepts the root and index page, the switcher accepts only quick.html. The loopback development origin requires a debug development build. The permission-free capability and command-specific caller and argument checks remain separate. External websites still use the consent-bound resource launcher.
+
+The database lives under the same application identifier. The profile directory is private on Unix. The SQLite connection uses literal file paths, a no-follow open request, defensive mode, untrusted schema, foreign keys and secure deletion on every connection, including current-schema reopens. Directory ancestors and the local OS account remain trusted. These controls do not encrypt data or remove filesystem snapshots.
+
+Manual archive actions acquire the backup guard after the picker returns and before acquiring the store. They fail promptly on contention. Automatic publication consumes its buffer and verifies the on-disk digest outside the store lock. Only the resulting small publication record can advance registration. See the [candidate checklist](release-candidate.md).

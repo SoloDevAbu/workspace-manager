@@ -3,6 +3,7 @@
 mod access;
 mod automation;
 mod detection;
+mod navigation;
 mod protection;
 use tauri::Manager;
 use workspace_manager::{
@@ -43,8 +44,7 @@ async fn with_db<T: Send + 'static>(
                     .path()
                     .app_local_data_dir()
                     .map_err(|_| "Storage unavailable")?;
-                std::fs::create_dir_all(&dir).map_err(|_| "Storage unavailable")?;
-                dir.join("local.sqlite")
+                database::local_path(&dir).map_err(|_| "Storage unavailable")?
             };
             let start = Instant::now();
             *slot = Some(database::initialize(&path).map_err(|_| "Database unavailable")?);
@@ -130,6 +130,7 @@ fn main() {
         println!("AUDIT_BUILDER {}", t.elapsed().as_micros());
     }
     builder
+        .plugin(navigation::guard())
         .manage(Store::default())
         .setup(|_| {
             if let Some(t) = BOOT.get() {
