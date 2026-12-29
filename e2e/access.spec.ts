@@ -62,7 +62,7 @@ for (const size of [100, 1000]) {
         "Design studio",
       );
       if (process.env.QUICK_SCREENSHOT && size === 100)
-        await page.screenshot({ path: "docs/screenshots/quick.png" });
+        await page.screenshot({ path: "docs/screenshots/phase12/quick.png" });
       const wrap = await page.evaluate(async () => {
         const start = performance.now();
         document
@@ -237,7 +237,7 @@ test("Controls reassign, reject conflicts and forward restores through consent",
   await page.getByText("Keep running", { exact: false }).click();
   await expect(page.getByRole("checkbox")).toBeChecked();
   if (process.env.QUICK_SCREENSHOT)
-    await page.screenshot({ path: "docs/screenshots/shortcuts.png" });
+    await page.screenshot({ path: "docs/screenshots/phase12/shortcuts.png" });
   await page.getByText("Remove", { exact: true }).click();
   await expect(select.locator("option:checked")).not.toContainText("Ctrl");
   await page.getByText("Reset shortcuts").click();

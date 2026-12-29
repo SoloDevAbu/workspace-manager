@@ -40,6 +40,7 @@ test("edit, relocate and review a development environment", async ({
     Object.assign(window, {
       isTauri: true,
       __TAURI_INTERNALS__: {
+        transformCallback: () => 1,
         invoke: async (
           c: string,
           a: {
@@ -50,6 +51,12 @@ test("edit, relocate and review a development environment", async ({
           },
         ) => {
           switch (c) {
+            case "access_connect":
+              return Promise.resolve({
+                config: { keys: { switch: "Ctrl+Alt+K" }, tray: true },
+                failed: [],
+                tray_available: true,
+              });
             case "health":
               return [
                 "macOS",
@@ -126,11 +133,16 @@ test("edit, relocate and review a development environment", async ({
   await page
     .getByRole("button", { name: "Move up Developer documentation" })
     .press("Enter");
+  await expect(
+    page.getByRole("button", { name: /4. Developer documentation/ }),
+  ).toBeFocused();
   if (process.env.RESOURCE_SCREENSHOT)
-    await page.screenshot({ path: "docs/screenshots/resources.png" });
+    await page.screenshot({ path: "docs/screenshots/phase12/resources.png" });
   await click(/4. Developer documentation/);
   if (process.env.RESOURCE_SCREENSHOT)
-    await page.screenshot({ path: "docs/screenshots/resource-edit.png" });
+    await page.screenshot({
+      path: "docs/screenshots/phase12/resource-edit.png",
+    });
   await page.getByLabel("Enable Development terminal").uncheck();
   await click("Save resources");
   await expect(page.getByText(/5 resources/)).toBeVisible();

@@ -175,3 +175,13 @@ A Batch copies bounded SQLite rows while the store is locked and decodes, valida
 Archive validation precedes preview. The desktop keeps one token-bound archive. Summaries contain counts, conflicts and a private destination digest. Only an explicit Inspect request for one entry returns that resource list. Commit checks destination rows again under an immediate transaction. Unmodified targets already passed validation in the parsed archive. A substituted target is validated for the destination OS and loses inherited directory and new-window flags. Existing file, consent and placement checks run again on activation.
 
 See the [audit report](audit-11.1.md) and [dependency review](third-party.md).
+
+## Phase 12 desktop experience
+
+Shared tokens and focus, motion, icon and control styles live in `style.css`. Main navigation and cards load with the dashboard. The switcher imports its own styles. Detection and configuration styles follow the existing details chunk. Editor, automation, safeguards and the first-use guide have independent lazy entries.
+
+An empty library without a completed guide shows Getting started. Skip or choose a path to acknowledge the guide. The main window writes an idempotent local flag in the existing preferences table. Startup reads it alongside theme, sorting and view. The browser uses its isolated preview state. Templates pass a draft to the ordinary create form. They grant no permissions and create no resources. Native Recent uses the same five most recent IDs as the switcher over the existing access connection. Completed activations update that order locally. Undo keeps its own semantics.
+
+Grid cards observe visibility and request up to twelve snapshot UUIDs per call. The main-window-only command reads bounded layout bodies by primary key on a worker. It releases the database before projecting saved geometry. The query omits launch locators. Each response contains only monitor and window rectangles in a 240 × 100 coordinate space. Windows are clipped to displays, deduplicated and capped at 24 visible fragments. Tiny rectangles can disappear. Missing snapshots, bodies over 512 KiB and unsupported display counts outside 1–16 degrade to a text fallback. Counts come from the original summary.
+
+The frontend caches up to 96 drawings by immutable snapshot ID for the lifetime of the WebView. Layout replacement generates a new key. Unmounted cards stop observing. List view skips the preview component entirely. Opening details still reads the full selected snapshot and uses current monitor mapping. No live desktop scan, new tables, capabilities or persistent thumbnail cache are needed.

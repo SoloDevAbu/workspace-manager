@@ -98,7 +98,9 @@ test("local schedules, event rules, blocked requests and launch consent", async 
     await click("Add rule");
     await page.getByRole("combobox", { name: "Workspace" }).selectOption(name);
     if (!i && process.env.AUTOMATION_SCREENSHOT)
-      await page.screenshot({ path: "docs/screenshots/automation-rule.png" });
+      await page.screenshot({
+        path: "docs/screenshots/phase12/automation-rule.png",
+      });
     if (i === 1) {
       await page.getByLabel("Local time").fill("18:30");
       await page.getByLabel("Switch automatically").check();
@@ -112,7 +114,7 @@ test("local schedules, event rules, blocked requests and launch consent", async 
   }
   await expect(page.getByText(/Weekdays · 18:30 · Automatic/)).toBeVisible();
   if (process.env.AUTOMATION_SCREENSHOT)
-    await page.screenshot({ path: "docs/screenshots/automation.png" });
+    await page.screenshot({ path: "docs/screenshots/phase12/automation.png" });
   await click("Pause all");
   await expect(
     page.getByRole("button", { name: "Test" }).first(),

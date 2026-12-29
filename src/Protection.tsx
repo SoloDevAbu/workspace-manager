@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { MapView } from "./Displays";
 import { Restore } from "./Restore";
 import { rect } from "./RunningApps";
-import type { Workspace } from "./model";
+import { count, type Workspace } from "./model";
 import {
   protect,
   chooseResource,
@@ -18,7 +18,11 @@ import {
 } from "./native";
 import "./protection.css";
 
-const time = (n: number) => new Date(n).toLocaleString();
+const date = new Intl.DateTimeFormat(undefined, {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+const time = (n: number) => date.format(n);
 const bytes = (n: number) => (n / 1048576).toFixed(2) + " MiB";
 const tabs = ["Recovery", "Backups", "Retention"];
 function LayoutPreview({
@@ -30,6 +34,7 @@ function LayoutPreview({
   selected?: string[];
   change?: (ids: string[], on: boolean) => void;
 }) {
+  const picked = new Set(selected);
   return (
     <>
       <div className="screens guidance">
@@ -39,13 +44,19 @@ function LayoutPreview({
       </div>
       {layout.apps.map((a) => {
         const ids = a.windows.map((w) => w.id);
+        const checked = ids.filter((id) => picked.has(id)).length;
         return (
           <section key={a.id}>
             <label className="check">
               {change && (
                 <input
                   type="checkbox"
-                  checked={ids.every((id) => selected?.includes(id))}
+                  disabled={!ids.length}
+                  checked={!!ids.length && checked === ids.length}
+                  ref={(el) => {
+                    if (el)
+                      el.indeterminate = checked > 0 && checked < ids.length;
+                  }}
                   onChange={(e) => change(ids, e.target.checked)}
                 />
               )}
@@ -56,11 +67,12 @@ function LayoutPreview({
                 {change && (
                   <input
                     type="checkbox"
-                    checked={selected?.includes(w.id)}
+                    checked={picked.has(w.id)}
                     onChange={(e) => change([w.id], e.target.checked)}
                   />
                 )}
-                Window {i + 1} · {w.state} · {rect(w.bounds)}
+                Window {i + 1} · {w.state ?? "State unavailable"} ·{" "}
+                {rect(w.bounds)}
               </label>
             ))}
           </section>
@@ -228,12 +240,18 @@ export default function Protection({
         <h2>
           {info?.hold ? "Interrupted session" : title || "Recovery & backups"}
         </h2>
-        <button onClick={leave}>{info?.hold ? "Dismiss" : "Close"}</button>
+        <button disabled={busy} onClick={leave}>
+          {confirm || revision || archive || checkpoint
+            ? "Back"
+            : info?.hold
+              ? "Dismiss"
+              : "Close"}
+        </button>
       </header>
       <fieldset disabled={busy}>
         {confirm ? (
           <>
-            <h3>{confirm.title}</h3>
+            <h3 aria-live="polite">{confirm.title}</h3>
             <p>
               Review the selection before continuing. Launch approvals still
               apply.
@@ -372,13 +390,11 @@ export default function Protection({
                   {!rows.length && <p>No previous versions yet.</p>}
                   {rows.map((r) => {
                     const text = r.label || "Automatic";
-                    const line =
-                      time(r.stamp) +
-                      " · " +
-                      r.windows +
-                      " windows · " +
-                      r.resources +
-                      " resources";
+                    const line = [
+                      time(r.stamp),
+                      count(r.windows, "window"),
+                      count(r.resources, "resource"),
+                    ].join(" · ");
                     return (
                       (text + " " + line)
                         .toLowerCase()
@@ -497,8 +513,8 @@ export default function Protection({
                           ask({
                             title:
                               "Save and restore " +
-                              selection.length +
-                              " selected windows?",
+                              count(selection.length, "selected window") +
+                              "?",
                             submit: async () =>
                               activate(
                                 await protect("Recover", {
@@ -620,16 +636,17 @@ export default function Protection({
                             </select>
                           </header>
                           <p>
-                            {w.windows} windows · {w.resources} resources ·{" "}
-                            {w.rules} rules
+                            {count(w.windows, "window")} ·{" "}
+                            {count(w.resources, "resource")} ·{" "}
+                            {count(w.rules, "rule")}
                           </p>
                           {w.existing && (
                             <small>Existing workspace · {w.existing}</small>
                           )}
                           {w.incompatible && (
                             <p>
-                              Foreign layout will be omitted. Relocate or omit
-                              local paths.
+                              This layout belongs to another platform and will
+                              be skipped. Relocate or omit local paths.
                             </p>
                           )}
                           {w.resources > 0 && (

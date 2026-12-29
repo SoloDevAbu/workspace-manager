@@ -1,0 +1,72 @@
+.resources {
+  width: min(550px, 96vw);
+}
+.resources fieldset,
+.resources section {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.resources header {
+  border-bottom: 1px solid var(--line);
+}
+.resources header button:first-of-type {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  justify-content: start;
+  color: var(--ink);
+}
+.resources span {
+  min-width: 0;
+}
+.resources small {
+  display: block;
+}
+.resources button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.resources select {
+  color: var(--accent);
+}
+.resources footer {
+  margin-top: 18px;
+}
+
+.resources > p {
+  margin: 12px 0;
+}
+.resources [aria-expanded="true"] {
+  color: var(--accent);
+}
+.workspace-info {
+  width: min(590px, 94vw);
+}
+.workspace-info form > header,
+.workspace-form form > header {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 14px;
+}
+.workspace-info p {
+  font-size: 13px;
+}
+.workspace-info h3 {
+  font-size: 18px;
+  letter-spacing: -0.4px;
+}
+.workspace-info .description {
+  margin-top: -10px;
+}
+.workspace-info form > footer {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.workspace-form fieldset button:not(.dot) {
+  padding: 9px;
+  border: 1px solid var(--line);
+  margin: 2px 4px 2px 0;
+}
+.workspace-form fieldset button[aria-pressed="true"]:not(.dot) {
+  border-color: var(--accent);
+}

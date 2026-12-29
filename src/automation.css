@@ -10,29 +10,29 @@
   margin-bottom: 8px;
 }
 .rules > .check {
-  margin: 18px 0 32px;
+  margin: 12px 0 24px;
 }
 .rules > h2 {
-  margin: 18px 0;
+  margin: 14px 0;
+  font-size: 16px;
 }
 .rule {
-  padding: 18px 0;
-  border-top: 1px solid var(--line);
-}
-.rule svg {
-  color: var(--accent);
-  align-self: flex-start;
-  margin: 2px 4px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  margin-top: 8px;
 }
 .rule section {
   flex: 1 1 210px;
   overflow-wrap: anywhere;
 }
 .rule p {
-  margin-top: 4px;
+  margin: 2px 0;
+  font-size: 13px;
 }
 .rule [role="switch"] {
-  min-width: 54px;
+  min-width: 50px;
   background: var(--side);
 }
 .rule [aria-checked="true"] {
@@ -45,11 +45,14 @@
   width: 100%;
   padding: 10px;
   margin-top: 5px;
-  border-radius: 8px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
   background: var(--side);
 }
 .rules fieldset button {
-  padding: 8px 7px;
+  padding: 8px 0;
+  margin: 0;
+  width: 14%;
 }
 .offer {
   position: fixed;

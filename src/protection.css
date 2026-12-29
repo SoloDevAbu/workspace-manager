@@ -5,7 +5,7 @@ dialog.vault {
 .vault > fieldset,
 .vault section {
   display: grid;
-  gap: 14px;
+  gap: 12px;
   grid-template-columns: minmax(0, 1fr);
   justify-items: start;
 }
@@ -15,13 +15,15 @@ dialog.vault {
   width: 100%;
 }
 .vault section {
-  border-top: 1px solid var(--line);
-  padding-top: 10px;
-  gap: 6px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 9px 12px;
+  gap: 4px;
+  background: var(--side);
 }
 .vault .switch,
 .vault > p {
-  margin-top: 14px;
+  margin-top: 10px;
 }
 .vault input:not([type="checkbox"]),
 .vault select {
@@ -30,6 +32,7 @@ dialog.vault {
   padding: 9px;
   max-width: 100%;
   height: auto;
+  background: var(--bg);
 }
 .vault label input:not([type="checkbox"]) {
   margin-left: 10px;
@@ -39,9 +42,27 @@ dialog.vault {
   width: 45%;
 }
 .vault .toolbar {
+  width: 100%;
   margin: 0;
   flex-wrap: wrap;
 }
 .vault .screens {
   width: 100%;
+}
+
+.vault .toolbar input {
+  flex: 1;
+}
+.vault section header button {
+  color: var(--accent);
+}
+.vault .switch {
+  max-width: 100%;
+  overflow: auto;
+}
+.vault input[type="search"] {
+  width: 100%;
+}
+.vault [role="status"]:empty {
+  margin: 0;
 }

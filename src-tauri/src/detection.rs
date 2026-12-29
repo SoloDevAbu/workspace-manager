@@ -195,6 +195,16 @@ pub async fn save_capture(
     .await
 }
 #[tauri::command]
+pub async fn layout_previews(
+    window: tauri::WebviewWindow,
+    keys: Vec<Uuid>,
+) -> Result<Vec<Option<capture::preview::Drawing>>> {
+    let batch = super::with_db(window, move |db| capture::preview::read(db, &keys)).await?;
+    tauri::async_runtime::spawn_blocking(move || batch.draw())
+        .await
+        .map_err(|_| "Preview unavailable")
+}
+#[tauri::command]
 pub async fn load_layout(window: tauri::WebviewWindow, key: Uuid) -> Result<monitors::Details> {
     let layout = super::with_db(window.clone(), move |db| capture::load(db, key)).await?;
     tauri::async_runtime::spawn_blocking(move || {

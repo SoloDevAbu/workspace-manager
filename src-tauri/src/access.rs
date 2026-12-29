@@ -73,6 +73,7 @@ pub struct Access {
 }
 #[derive(Serialize)]
 pub struct Settings {
+    recent: Vec<Uuid>,
     recovery: bool,
     session: View,
     config: Config,
@@ -211,6 +212,7 @@ fn settings(app: &AppHandle) -> Settings {
     let access = app.state::<Access>();
     let i = access.index.lock().unwrap();
     Settings {
+        recent: i.prefs.recent.clone(),
         recovery: crate::protection::holding(),
         session: i.session.clone(),
         config: i.prefs.config.clone(),
@@ -972,4 +974,9 @@ mod tests {
         );
         assert_eq!(position(0, 0, 800, 600, 2.), (0, 0, 800, 600))
     }
+}
+
+#[tauri::command]
+pub async fn dismiss_guide(window: WebviewWindow) -> Result<()> {
+    super::with_db(window, |db| workspace_manager::workspace::dismiss_guide(db)).await
 }

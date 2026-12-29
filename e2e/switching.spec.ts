@@ -98,7 +98,7 @@ test("previous follows restore, undo is separate and switching preferences are s
   });
   await expect(previous).toBeVisible();
   if (process.env.SWITCH_SCREENSHOT)
-    await page.screenshot({ path: "docs/screenshots/switching.png" });
+    await page.screenshot({ path: "docs/screenshots/phase12/switching.png" });
   await previous.click();
   await expect(page.getByText("Restore complete")).toBeVisible();
   const undo = () =>
@@ -131,7 +131,7 @@ test("previous follows restore, undo is separate and switching preferences are s
   if (process.env.SWITCH_SCREENSHOT)
     await page
       .locator("main")
-      .screenshot({ path: "docs/screenshots/switch-rules.png" });
+      .screenshot({ path: "docs/screenshots/phase12/switch-rules.png" });
   await page.getByText("Use defaults").click();
   await expect(mode).toHaveValue("Previous");
 });

@@ -158,3 +158,18 @@ The native probe now creates a new directory under the temporary test root, expo
 Both matrix legs use standard runners. macos-26 is a standard Apple Silicon label. Check Rust host output, Accessibility mode, listener and consent markers, recovered fixture, downloaded DMG verification and ARM64 inspection separately. A runner-acquisition cancellation gives no execution evidence. Retry just that job. Keep exact-tree validation dependent on both platforms.
 
 Installer names include the run attempt. Always fetch the exact artifact ID output by the current upload. GitHub can expose an earlier artifact during a rerun. Allow one download retry after five seconds on transport failure. Every attempt must pass byte comparison against the local build and the platform-specific checks before earning the reuse marker.
+
+## Phase 12 interface checks
+
+Run `pnpm e2e experience.spec.ts welcome.spec.ts workspaces.spec.ts` against production assets. The browser checks exercise guide dismissal across reloads, reopening in Settings, editable starters, explicit permission requests, form error focus, keyboard menus, Recent, search and both themes. The library fixture checks visible SVG geometry, batches, cache reuse, no full snapshot fetch, title clipping and card bounds from 400 to 1920 CSS pixels. Rust tests cover projection, clipping, density limits, invalid and stale IDs, privacy and idempotent completion.
+
+To refresh the [visual review](phase-12.md), use a built dist and synthetic fixtures only. The following optional run also exercises the secondary interfaces.
+
+```sh
+LIBRARY_SHOTS=after WELCOME_SCREENSHOT=1 QUICK_SCREENSHOT=1 \
+EDITOR_SCREENSHOT=1 RESTORE_SCREENSHOT=1 MONITOR_SCREENSHOT=1 \
+PROTECTION_SCREENSHOT=1 RESOURCE_SCREENSHOT=1 AUTOMATION_SCREENSHOT=1 SWITCH_SCREENSHOT=1 \
+DETECTION_SCREENSHOT=1 CAPTURE_SCREENSHOT=1 pnpm e2e --grep-invert 'Editor benchmark'
+```
+
+Inspect the light and dark grid, compact list, narrow navigation, focus rings, guide, selection counts and approval wording. Keep the before images pinned to Phase 11.1. Browser fixtures simulate native commands. Check high contrast, screen readers, actual platform fonts, tray focus, permission prompts and fractional scaling on target hardware separately.

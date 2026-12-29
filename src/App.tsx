@@ -1,8 +1,11 @@
-import "./running.css";
+import "./dashboard.css";
 import { WorkspaceCard } from "./WorkspaceCard";
 import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import {
-  Layers3,
+  History,
+  Undo,
+  Previous,
+  Scan,
   AppWindow,
   LayoutGrid,
   Star,
@@ -12,7 +15,6 @@ import {
   Search,
   List,
   Folder,
-  Check,
 } from "./icons";
 import {
   select,
@@ -24,11 +26,18 @@ import {
   type Preferences,
   type Workspace,
 } from "./model";
-import { health, savePreferences, changeWorkspace, smoke } from "./native";
+import {
+  dismissGuide,
+  health,
+  savePreferences,
+  changeWorkspace,
+  smoke,
+} from "./native";
 import type { Modal } from "./WorkspaceDialog";
 import { Restore, Switched } from "./Restore";
 import { lazy, Suspense, useEffectEvent } from "react";
 import { automation, connect, quickAction, type Access } from "./native";
+const Welcome = lazy(() => import("./Welcome"));
 const Automation = lazy(() => import("./Automation"));
 const details = () => import("./details");
 const RunningApps = lazy(async () => ({
@@ -106,12 +115,28 @@ function Shell({ initial }: { initial: State }) {
   const [notice, tell] = useState("");
   const menuRef = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
+  const [guide, guideOpen] = useState(
+    !initial.guided && !initial.items.length && !initial.smoke,
+  );
+  const main = useRef<HTMLElement>(null);
+  const recent = page === "Recent";
   const favorites = page === "Favorites";
   const settings = page === "Settings";
-  const results = useMemo(
-    () => select(items, query, favorites, prefs.sort),
-    [items, query, favorites, prefs.sort],
+  const favoriteCount = useMemo(
+    () => items.filter((w) => w.favorite).length,
+    [items],
   );
+  const results = useMemo(() => {
+    const ids = access?.recent;
+    if (!recent || !ids) return select(items, query, favorites, prefs.sort);
+    const rows = select(
+      items.filter((w) => ids.includes(w.id)),
+      query,
+      false,
+      prefs.sort,
+    );
+    return rows.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
+  }, [items, query, favorites, prefs.sort, recent, access?.recent]);
   useEffect(() => {
     if (initial.smoke && !initial.probe) void smoke(initial);
   }, [initial]);
@@ -121,13 +146,52 @@ function Shell({ initial }: { initial: State }) {
     return () => clearTimeout(id);
   }, [notice]);
   useEffect(() => {
+    function find(e: KeyboardEvent) {
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        e.key.toLowerCase() === "f" &&
+        !document.querySelector("dialog[open]")
+      ) {
+        const field =
+          main.current?.querySelector<HTMLInputElement>(".search input");
+        if (field) {
+          e.preventDefault();
+          field.focus();
+          field.select();
+        }
+      }
+    }
+    document.addEventListener("keydown", find);
+    return () => document.removeEventListener("keydown", find);
+  }, []);
+  useEffect(() => {
     if (!menu) return;
-    menuRef.current?.querySelector("button")?.focus();
+    menuRef.current
+      ?.querySelector<HTMLButtonElement>("button:enabled")
+      ?.focus();
     const close = () => popup(undefined);
     function outside(e: Event) {
       if (!menuRef.current?.contains(e.target as Node)) close();
     }
     function key(e: KeyboardEvent) {
+      const keys = ["ArrowDown", "ArrowUp", "Home", "End"];
+      if (keys.includes(e.key)) {
+        const buttons = Array.from(
+          menuRef.current!.querySelectorAll<HTMLButtonElement>(
+            "button:enabled",
+          ),
+        );
+        const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
+        buttons[
+          (e.key === "Home"
+            ? 0
+            : e.key === "End"
+              ? buttons.length - 1
+              : i + (e.key === "ArrowDown" ? 1 : -1) + buttons.length) %
+            buttons.length
+        ]?.focus();
+        e.preventDefault();
+      }
       if (e.key === "Escape") {
         close();
         trigger.current?.focus();
@@ -149,10 +213,16 @@ function Shell({ initial }: { initial: State }) {
     open(value);
   }, []);
   function navigate(name: string) {
+    if (items.length) guideOpen(false);
+    main.current?.scrollTo?.(0, 0);
     go(name);
     search("");
     show(48);
     warn("");
+  }
+  function completeGuide() {
+    guideOpen(false);
+    void dismissGuide().catch(() => tell("Could not save guide preference"));
   }
   const change = useCallback(
     async (action: Change) => {
@@ -190,7 +260,8 @@ function Shell({ initial }: { initial: State }) {
           action.kind === "edit"
         ) {
           search("");
-          if (favorites && !item?.favorite) go("All Workspaces");
+          guideOpen(false);
+          if (recent || (favorites && !item?.favorite)) go("All Workspaces");
         }
         tell(
           {
@@ -214,7 +285,7 @@ function Shell({ initial }: { initial: State }) {
         lock(false);
       }
     },
-    [busy, favorites],
+    [busy, favorites, recent],
   );
   async function prefer(patch: Partial<Preferences>) {
     if (busy) return;
@@ -333,14 +404,15 @@ function Shell({ initial }: { initial: State }) {
         .catch(() => tell("Desktop shortcuts unavailable"));
   }, [supported, initial]);
   const action = supported && (
-    <button disabled={busy} onClick={() => capture(null)}>
-      Capture current desktop
+    <button className="outline" disabled={busy} onClick={() => capture(null)}>
+      <Scan /> Capture current desktop
     </button>
   );
   function finish(item?: Workspace, resources = false) {
     capture(undefined);
     if (item) {
       open(undefined);
+      guideOpen(false);
       setItems((prev) => [item, ...prev.filter((w) => w.id !== item.id)]);
       navigate("All Workspaces");
       tell(
@@ -392,52 +464,115 @@ function Shell({ initial }: { initial: State }) {
       ))}
     </div>
   );
+  const shortcut =
+    access && !access.failed.includes("switch") && access.config.keys.switch;
+  const onSwitch = useCallback((view: Access["session"], used?: boolean) => {
+    switched(view);
+    const id = view?.active;
+    if (id && used)
+      setAccess(
+        (a) =>
+          a && {
+            ...a,
+            recent: [id, ...(a.recent ?? []).filter((v) => v !== id)].slice(
+              0,
+              5,
+            ),
+          },
+      );
+  }, []);
   return (
-    <Switched value={switched}>
+    <Switched value={onSwitch}>
       <aside>
         <header>
-          <Layers3 />
+          <svg viewBox="0 0 32 32" aria-hidden="true" fill="currentColor">
+            <rect width="32" height="32" rx="8" />
+            <path fill="white" d="M6 7h8v18H6zM17 7h9v7h-9z" />
+            <path fill="#adceff" d="M17 17h9v8h-9z" />
+          </svg>
           Workspace Manager
         </header>
         <nav aria-label="Main">
           {access && (
             <button
-              title={access.config.keys.switch}
-              onClick={() => void quickAction("switch")}
+              className="quick-open"
+              title={shortcut || "Quick switcher"}
+              aria-label="Quick switcher"
+              onClick={() =>
+                void quickAction("switch").catch(() =>
+                  tell("Switcher unavailable"),
+                )
+              }
             >
-              <Search />
-              Quick switcher
+              <Search /> Quick switcher
+              {shortcut && <kbd>{shortcut}</kbd>}
             </button>
           )}
           {(
             [
               ["All Workspaces", LayoutGrid],
               ["Favorites", Star],
+              ["Recent", History],
               ["Running Apps", AppWindow],
               ["Automation", Clock3],
-              ["Settings", Settings2],
             ] as const
-          ).map(
-            ([name, Icon]) =>
-              (name !== "Automation" || access) && (
+          ).map(([name, Icon]) => {
+            if ((name === "Automation" || name === "Recent") && !access)
+              return null;
+            return (
+              <button
+                key={name}
+                aria-label={name}
+                title={name}
+                aria-current={page === name ? "page" : undefined}
+                onClick={() => navigate(name)}
+              >
+                <Icon />
+                <span>{name}</span>
+                {name === "All Workspaces" && <b>{items.length}</b>}
+                {name === "Favorites" && <b>{favoriteCount}</b>}
+              </button>
+            );
+          })}
+          {(session?.previous || session?.undo) && (
+            <div className="session">
+              {session.previous && (
                 <button
-                  key={name}
-                  id={name === "Settings" ? "settings" : undefined}
-                  aria-current={page === name ? "page" : undefined}
-                  onClick={() => navigate(name)}
+                  aria-label="Switch to Previous Workspace"
+                  title="Switch to Previous Workspace"
+                  onClick={() => dispatch("previous")}
                 >
-                  <Icon />
-                  {name}
+                  <Previous />
+                  <span>Previous workspace</span>
                 </button>
-              ),
+              )}
+              {session.undo && (
+                <button
+                  aria-label="Undo Last Switch"
+                  title="Undo Last Switch"
+                  onClick={() => dispatch("undo")}
+                >
+                  <Undo />
+                  <span>Undo last switch</span>
+                </button>
+              )}
+            </div>
           )}
+          <button
+            id="settings"
+            title="Settings"
+            aria-label="Settings"
+            aria-current={settings ? "page" : undefined}
+            onClick={() => navigate("Settings")}
+          >
+            <Settings2 />
+            <span>Settings</span>
+          </button>
         </nav>
-        <small role="status">
-          <Check />
-          {initial.status}
-        </small>
+        <small role="status">{initial.status}</small>
       </aside>
       <main
+        ref={main}
         onScroll={(e) => {
           if (menu && e.currentTarget.scrollTop !== menu.top) popup(undefined);
         }}
@@ -462,27 +597,48 @@ function Shell({ initial }: { initial: State }) {
             <header>
               <h1>{page}</h1>
               {!settings && action}
-              {!settings && (items.length > 0 || favorites) && create}
+              {settings ? (
+                <button
+                  className="outline"
+                  onClick={() => {
+                    navigate("All Workspaces");
+                    guideOpen(true);
+                  }}
+                >
+                  Getting started
+                </button>
+              ) : (
+                create
+              )}
             </header>
             {error && !modal && <p role="alert">{error}</p>}
             {settings ? (
               <section className="options">
-                <h2>Appearance</h2>
-                <div className="switch">
-                  {themes.map((theme) => (
-                    <button
-                      key={theme}
-                      aria-pressed={prefs.theme === theme}
-                      onClick={() => prefer({ theme })}
-                    >
-                      {theme}
-                    </button>
-                  ))}
-                </div>
-                <h2>Dashboard view</h2>
-                {toggle}
-                <h2>Default sorting</h2>
-                {sort}
+                <section className="settings-group">
+                  <h2>Appearance</h2>
+                  <header>
+                    Theme
+                    <div className="switch">
+                      {themes.map((theme) => (
+                        <button
+                          key={theme}
+                          aria-pressed={prefs.theme === theme}
+                          onClick={() => prefer({ theme })}
+                        >
+                          {theme}
+                        </button>
+                      ))}
+                    </div>
+                  </header>
+                  <header>
+                    Dashboard view
+                    {toggle}
+                  </header>
+                  <header>
+                    Default sorting
+                    {sort}
+                  </header>
+                </section>
                 {access && (
                   <Suspense>
                     <Controls
@@ -495,94 +651,136 @@ function Shell({ initial }: { initial: State }) {
               </section>
             ) : (
               <>
-                {(session?.previous || session?.undo) && (
-                  <div className="keys">
-                    {session.previous && (
-                      <button onClick={() => dispatch("previous")}>
-                        Switch to Previous Workspace
-                      </button>
-                    )}
-                    {session.undo && (
-                      <button onClick={() => dispatch("undo")}>
-                        Undo Last Switch
-                      </button>
-                    )}
-                  </div>
-                )}
-                <div className="toolbar">
-                  <label className="search">
-                    <Search />
-                    <input
-                      aria-label="Search workspaces"
-                      type="search"
-                      value={query}
-                      onChange={(e) => {
-                        search(e.target.value);
-                        show(48);
-                      }}
-                      placeholder="Search workspaces"
-                    />
-                  </label>
-                  {sort}
-                  {toggle}
-                </div>
-                {!results.length ? (
-                  <section className="center empty">
-                    <div className="stack">
-                      {query ? <Search /> : favorites ? <Star /> : <Folder />}
-                    </div>
-                    <h2>
-                      {query
-                        ? "No matching workspaces"
-                        : favorites
-                          ? "No favorites yet"
-                          : "No workspaces yet"}
-                    </h2>
-                    <p>
-                      {query
-                        ? "Try another name or description."
-                        : favorites
-                          ? "Select the star on a workspace to keep it here."
-                          : "Create a workspace to organize your projects."}
-                    </p>
-                    {query ? (
-                      <button onClick={() => search("")}>Clear search</button>
-                    ) : favorites ? (
-                      <button onClick={() => navigate("All Workspaces")}>
-                        Browse workspaces
-                      </button>
-                    ) : (
-                      create
-                    )}
-                  </section>
-                ) : (
-                  <div className={"cards " + prefs.view}>
-                    {results.slice(0, limit).map((w) => (
-                      <WorkspaceCard
-                        key={w.id}
-                        w={w}
-                        status={
-                          w.id === session?.active
-                            ? session.partial
-                              ? "Partial"
-                              : "Active"
-                            : ""
-                        }
-                        sort={prefs.sort}
-                        busy={busy}
-                        expanded={menu?.item.id === w.id}
-                        change={change}
-                        more={more}
-                        trigger={trigger}
-                        dialog={dialog}
+                {guide && page === "All Workspaces" && !query ? (
+                  <>
+                    {!items.length && <p className="hint">No workspaces yet</p>}
+                    <Suspense fallback={<p>Opening guide…</p>}>
+                      <Welcome
+                        native={supported}
+                        finish={(action) => {
+                          completeGuide();
+                          if (action === "settings") navigate("Settings");
+                          else if (action === "capture") capture(null);
+                          else if (action)
+                            dialog(
+                              typeof action === "string"
+                                ? { mode: "Create" }
+                                : { mode: "Create", draft: action },
+                            );
+                          else
+                            requestAnimationFrame(() =>
+                              main.current
+                                ?.querySelector<HTMLButtonElement>(
+                                  "header .primary",
+                                )
+                                ?.focus(),
+                            );
+                        }}
                       />
-                    ))}
-                  </div>
-                )}
-                {results.length > limit && (
-                  <button className="load" onClick={() => show(limit + 48)}>
-                    Show more ({results.length - limit})
-                  </button>
+                    </Suspense>
+                  </>
+                ) : (
+                  <>
+                    <div className="toolbar">
+                      <label className="search">
+                        <Search />
+                        <input
+                          aria-label="Search workspaces"
+                          type="search"
+                          value={query}
+                          onChange={(e) => {
+                            search(e.target.value);
+                            show(48);
+                          }}
+                          aria-keyshortcuts="Control+f Meta+f"
+                          placeholder="Search workspaces"
+                        />
+                        {!query && (
+                          <kbd>
+                            {initial.status.includes("macOS") ? "⌘" : "Ctrl "}F
+                          </kbd>
+                        )}
+                      </label>
+                      {!recent && sort}
+                      {toggle}
+                    </div>
+                    {!results.length ? (
+                      <section className="center empty">
+                        <div className="stack">
+                          {query ? (
+                            <Search />
+                          ) : favorites ? (
+                            <Star />
+                          ) : (
+                            <Folder />
+                          )}
+                        </div>
+                        <h2>
+                          {query
+                            ? "No matching workspaces"
+                            : favorites
+                              ? "No favorites yet"
+                              : recent
+                                ? "No recent workspaces"
+                                : "No workspaces yet"}
+                        </h2>
+                        <p>
+                          {query
+                            ? "Try another name or description."
+                            : favorites
+                              ? "Select the star on a workspace to keep it here."
+                              : recent
+                                ? "Restored workspaces appear here."
+                                : "Group apps, files and windows to reopen them together."}
+                        </p>
+                        {query ? (
+                          <button onClick={() => search("")}>
+                            Clear search
+                          </button>
+                        ) : favorites || recent ? (
+                          <button onClick={() => navigate("All Workspaces")}>
+                            Browse workspaces
+                          </button>
+                        ) : (
+                          <button
+                            className="outline"
+                            onClick={() => guideOpen(true)}
+                          >
+                            Getting started
+                          </button>
+                        )}
+                      </section>
+                    ) : (
+                      <div className={"cards " + prefs.view}>
+                        {results.slice(0, limit).map((w) => (
+                          <WorkspaceCard
+                            key={w.id}
+                            w={w}
+                            grid={prefs.view === "Grid"}
+                            status={
+                              w.id === session?.active
+                                ? session.partial
+                                  ? "Partial"
+                                  : "Active"
+                                : ""
+                            }
+                            sort={prefs.sort}
+                            busy={busy}
+                            expanded={menu?.item.id === w.id}
+                            change={change}
+                            more={more}
+                            trigger={trigger}
+                            dialog={dialog}
+                          />
+                        ))}
+                      </div>
+                    )}
+                    {results.length > limit && (
+                      <button className="load" onClick={() => show(limit + 48)}>
+                        Show more ({results.length - limit})
+                      </button>
+                    )}
+                  </>
                 )}
               </>
             )}
@@ -649,7 +847,6 @@ function Shell({ initial }: { initial: State }) {
       )}
       {notice && (
         <div className="toast" aria-live="polite">
-          <Check />
           {notice}
         </div>
       )}

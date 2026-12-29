@@ -273,7 +273,7 @@ export function Stage({
     <div className="surface">
       <div className="zoom">
         <button
-          title="Pan"
+          title="Pan the canvas (Alt + arrows)"
           aria-label="Pan"
           aria-pressed={hand}
           onClick={() => pan(!hand)}
@@ -287,7 +287,9 @@ export function Stage({
         <button aria-label="Zoom in" onClick={() => zoom(1.25)}>
           +
         </button>
-        <button onClick={reset}>Fit</button>
+        <button title="Fit all displays" onClick={reset}>
+          Fit
+        </button>
       </div>
       <div
         ref={board}

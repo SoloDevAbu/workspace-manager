@@ -167,7 +167,9 @@ test("pointer and keyboard changes, undo, preview, reset and discard", async ({
   const modal = editor(page);
   const tile = modal.locator("[data-box=w0]");
   if (process.env.EDITOR_SCREENSHOT)
-    await page.screenshot({ path: "docs/screenshots/editor-light.png" });
+    await page.screenshot({
+      path: "docs/screenshots/phase12/editor-light.png",
+    });
   const x = modal.getByLabel("X", { exact: true });
   await expect(x).toHaveValue("60");
   await modal.locator(".board").press("ArrowRight");
@@ -220,7 +222,7 @@ test("precision save, fit, pan and zoom", async ({ page }) => {
   await ready(page);
   const modal = editor(page);
   if (process.env.EDITOR_SCREENSHOT)
-    await page.screenshot({ path: "docs/screenshots/editor-dark.png" });
+    await page.screenshot({ path: "docs/screenshots/phase12/editor-dark.png" });
   const scene = modal.locator(".scene");
   const initial = await scene.getAttribute("style");
   await button(page, "Zoom in").click();

@@ -99,6 +99,7 @@ impl Preferences {
 
 #[derive(Serialize)]
 pub struct Dashboard {
+    pub guided: bool,
     pub items: Vec<Workspace>,
     pub prefs: Preferences,
 }
@@ -134,13 +135,14 @@ const SELECT: &str =
     "SELECT id,name,description,icon,color,favorite,created,modified,snapshot,captured,apps,windows, coalesce(total,0) FROM workspaces LEFT JOIN resource_lists ON owner=id LEFT JOIN snapshots ON workspace=id";
 
 pub fn load(db: &Connection) -> Result<Dashboard> {
+    let mut guided = false;
     let mut prefs = Preferences {
         theme: "System".into(),
         view: "Grid".into(),
         sort: "Modified".into(),
     };
     let mut statement = db
-        .prepare("SELECT key,value FROM preferences WHERE key IN ('theme','view','sort')")
+        .prepare("SELECT key,value FROM preferences WHERE key IN ('theme','view','sort','guided')")
         .map_err(|_| STORAGE)?;
     let mut rows = statement.query([]).map_err(|_| STORAGE)?;
     while let Some(row) = rows.next().map_err(|_| STORAGE)? {
@@ -154,6 +156,7 @@ pub fn load(db: &Connection) -> Result<Dashboard> {
                     _ => value,
                 }
             }
+            "guided" => guided = value == "1",
             "view" => prefs.view = value,
             _ => prefs.sort = value,
         }
@@ -167,7 +170,11 @@ pub fn load(db: &Connection) -> Result<Dashboard> {
         .map_err(|_| STORAGE)?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(|_| STORAGE)?;
-    Ok(Dashboard { items, prefs })
+    Ok(Dashboard {
+        items,
+        prefs,
+        guided,
+    })
 }
 
 pub fn apply(db: &mut Connection, change: Change) -> Result<Option<Workspace>> {
@@ -293,4 +300,27 @@ pub(crate) fn copy_resources(tx: &Connection, id: Uuid, dest: Uuid) -> Result<()
     )
     .map_err(|_| STORAGE)?;
     Ok(())
+}
+
+// Installation-specific. Do not copy the first-run choice in portable archives.
+pub fn dismiss_guide(db: &Connection) -> Result<()> {
+    db.execute(
+        "INSERT OR IGNORE INTO preferences(key,value) VALUES('guided','1')",
+        [],
+    )
+    .map_err(|_| STORAGE)?;
+    Ok(())
+}
+
+#[test]
+fn guide_completion_is_independent_of_appearance() {
+    let mut db = crate::database::initialize(":memory:".as_ref()).unwrap();
+    let original = load(&db).unwrap();
+    assert!(!original.guided);
+    dismiss_guide(&db).unwrap();
+    let writes = db.total_changes();
+    dismiss_guide(&db).unwrap();
+    assert_eq!(writes, db.total_changes());
+    original.prefs.save(&mut db).unwrap();
+    assert!(load(&db).unwrap().guided);
 }
