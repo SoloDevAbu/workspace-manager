@@ -32,7 +32,7 @@ export async function changeWorkspace(
   let item: Workspace | null = null;
   if (change.kind === "create" || change.kind === "edit") {
     const error = validate(change.data, state.items, source?.id);
-    if (error) throw Error(error);
+    if (error) throw Error(error.message);
     item = {
       ...change.data,
       name: change.data.name.trim(),
@@ -169,6 +169,7 @@ export type Policy = {
   repeat: boolean;
 };
 export type Outcome = {
+  activated?: boolean;
   session?: SwitchView;
   review?: boolean;
   rows: string[];
@@ -216,6 +217,7 @@ export const chooseResource = (kind: string) =>
   invoke<string | null>("choose_resource", { kind });
 
 export type Access = {
+  recent?: string[];
   recovery?: boolean;
   session?: SwitchView;
   config: {
@@ -358,7 +360,7 @@ export type ArchivePreview = {
       existing: string | null;
       apps: number;
       windows: number;
-      resources: Resource[];
+      resources: number;
       rules: number;
       incompatible: boolean;
     }[];
@@ -384,6 +386,7 @@ type Action = {
   Checkpoint: [{ key: string }, Layout];
   Recover: [{ key: string; selection: string[]; name: string }, Workspace];
   Open: [object, ArchivePreview];
+  Inspect: [{ token: string; index: number }, Resource[]];
   Export: [{ ids: string[] | null }, void];
   Import: [{ token: string; choices: Choice[]; settings: boolean }, number];
   Cancel: [{ token: string }, void];
@@ -392,3 +395,13 @@ export const protect = <K extends keyof Action>(
   kind: K,
   params: Action[K][0],
 ) => invoke<Action[K][1]>("protect", { action: { kind, ...params } });
+
+type MiniRect = [number, number, number, number];
+export type Drawing = [MiniRect[], MiniRect[]];
+export const layoutPreviews = async (keys: string[]) =>
+  isTauri() ? invoke<(Drawing | null)[]>("layout_previews", { keys }) : [];
+
+export async function dismissGuide() {
+  if (isTauri()) return invoke<void>("dismiss_guide");
+  persist({ ...preview(), guided: true });
+}

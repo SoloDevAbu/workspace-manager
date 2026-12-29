@@ -157,8 +157,8 @@ fn process_exit_leaves_only_committed_checkpoint() {
     let raw = json(&layout).unwrap();
     assert!(!raw.contains("SECRET") && !raw.contains("700001") && !raw.contains("temporary"));
     let w = layout.apps[0].windows[1].id;
-    assert!(recovery::recover(&mut db, key, vec![w, w], "Bad".into()).is_err());
-    let recovered = recovery::recover(&mut db, key, vec![w], "Chosen".into()).unwrap();
+    assert!(recovery::recover(&mut db, key, vec![w, w], "Bad".into(), true).is_err());
+    let recovered = recovery::recover(&mut db, key, vec![w], "Chosen".into(), true).unwrap();
     assert_eq!(recovered.layout.unwrap().windows, 1);
     assert!(recovery::state(&db).unwrap().pending.is_none());
     recovery::record(&db, recovery::project(report(3)).unwrap()).unwrap();
@@ -300,10 +300,20 @@ fn atomic_files_and_managed_retention() {
     assert!(archive::write(&path, &bytes[..10]).is_err());
     for n in 0..2 {
         resources::save(&mut db, id, &[web(n)]).unwrap();
-        let job = archive::Job::prepare(&db).unwrap().unwrap();
+        let job = archive::Plan::prepare(&db)
+            .unwrap()
+            .unwrap()
+            .encode()
+            .unwrap()
+            .unwrap();
         job.publish().unwrap();
         job.register(&db).unwrap();
-        assert!(archive::Job::prepare(&db).unwrap().is_none());
+        assert!(archive::Plan::prepare(&db)
+            .unwrap()
+            .unwrap()
+            .encode()
+            .unwrap()
+            .is_none());
     }
     assert!(archive::write(&path, &archive::export(&db, None).unwrap()).is_err());
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
@@ -358,4 +368,214 @@ fn protection_scale() {
         }
         println!("protection {n} median us {values:?}");
     }
+}
+
+#[test]
+#[ignore = "large archive profiling, run alone"]
+fn large_archive() {
+    let mut source = db();
+    let items: Vec<_> = (0..500)
+        .map(|i| Resource {
+            target: format!("https://example.invalid/{i}/{}", "x".repeat(3900)),
+            ..web(i)
+        })
+        .collect();
+    let list = json(&items).unwrap();
+    for n in 0..31 {
+        let id = create(&mut source, &format!("Group {n}"));
+        source
+            .execute(
+                "INSERT INTO resource_lists(owner,body) VALUES(?,?)",
+                params![id.to_string(), list],
+            )
+            .unwrap();
+    }
+    let start = Instant::now();
+    let data = archive::export(&source, None).unwrap();
+    assert!((60 * MIB..=64 * MIB).contains(&data.len()));
+    println!("encoded {} bytes in {:?}", data.len(), start.elapsed());
+    let start = Instant::now();
+    let file = Archive::parse(&data).unwrap();
+    drop(data);
+    drop(source);
+    let mut dest = db();
+    let summary = file.summary(&dest).unwrap();
+    println!("parsed and summarized in {:?}", start.elapsed());
+    let start = Instant::now();
+    assert_eq!(
+        file.import(
+            &mut dest,
+            &summary,
+            (0..31).map(|_| choice(Copy)).collect(),
+            true
+        )
+        .unwrap(),
+        31
+    );
+    println!("committed in {:?}", start.elapsed());
+    let id = workspace::load(&dest).unwrap().items[0].id;
+    assert_eq!(resources::read(&dest, id).unwrap(), items);
+}
+
+#[test]
+fn interrupted_publication_and_registration_keep_prior_files() {
+    use std::{
+        fs,
+        io::{ErrorKind, Write},
+    };
+    let mut db = db();
+    let id = create(&mut db, "Desk");
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("local");
+    fs::create_dir(&dir).unwrap();
+    db.execute(
+        "INSERT INTO preferences VALUES('backupFolder',?)",
+        [dir.to_str().unwrap()],
+    )
+    .unwrap();
+    Options {
+        backups: true,
+        copies: 1,
+        ..Default::default()
+    }
+    .save(&mut db)
+    .unwrap();
+    let manual = dir.join("manual.wmb");
+    let bytes = archive::export(&db, None).unwrap();
+    archive::write(&manual, &bytes).unwrap();
+    let failed = dir.join("partial.wmb");
+    assert!(archive::publish_with(&failed, |file| {
+        file.write_all(&bytes[..50])?;
+        Err(ErrorKind::StorageFull.into())
+    })
+    .is_err());
+    assert!(!failed.exists());
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+    let prepare = |db: &Connection| archive::Plan::prepare(db).unwrap().unwrap().encode();
+    let first = prepare(&db).unwrap().unwrap();
+    first.publish().unwrap();
+    first.register(&db).unwrap();
+    let key: String = db
+        .query_row("SELECT id FROM local_backups", [], |r| r.get(0))
+        .unwrap();
+    let path = dir.join(format!("Workspace-{key}.wmb"));
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    resources::save(&mut db, id, &[web(1)]).unwrap();
+    let second = prepare(&db).unwrap().unwrap();
+    second.publish().unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER stop BEFORE INSERT ON local_backups BEGIN SELECT RAISE(ABORT,'full'); END;",
+    )
+    .unwrap();
+    assert!(second.register(&db).is_err());
+    assert!(archive::expired(&db).unwrap().is_empty());
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    db.execute_batch("DROP TRIGGER stop").unwrap();
+    resources::save(&mut db, id, &[]).unwrap();
+    fs::write(&path, b"unrelated").unwrap();
+    // A matching manifest is insufficient if the newest file has changed.
+    let repair = prepare(&db).unwrap().unwrap();
+    repair.publish().unwrap();
+    repair.register(&db).unwrap();
+    let expired = || archive::expired(&db).unwrap().pop().unwrap();
+    assert!(expired().remove().is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"unrelated");
+    #[cfg(unix)]
+    {
+        fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(&manual, &path).unwrap();
+        assert!(expired().remove().is_err());
+        assert!(path.is_symlink());
+    }
+    assert_eq!(fs::read(&manual).unwrap(), bytes);
+    fs::rename(&dir, temp.path().join("unavailable")).unwrap();
+    assert!(prepare(&db).is_err());
+}
+#[test]
+fn sqlite_full_preserves_configuration_and_protected_point() {
+    let mut db = db();
+    let id = create(&mut db, "Desk");
+    resources::save(&mut db, id, &[web(1)]).unwrap();
+    point(&mut db, id, "Baseline".into()).unwrap();
+    let key = list(&db, id).unwrap()[0].id;
+    let pages: u32 = db.query_row("PRAGMA page_count", [], |r| r.get(0)).unwrap();
+    db.query_row(&format!("PRAGMA max_page_count={pages}"), [], |r| {
+        r.get::<_, u32>(0)
+    })
+    .unwrap();
+    assert!(resources::save(&mut db, id, &(0..500).map(web).collect::<Vec<_>>()).is_err());
+    assert_eq!(resources::read(&db, id).unwrap(), [web(1)]);
+    assert_eq!(list(&db, id).unwrap()[0].id, key);
+    assert_eq!(preview(&db, id, key).unwrap().resources, [web(1)]);
+}
+#[test]
+fn checkpoint_stability_and_manual_review_preserve_schedules() {
+    let mut db = db();
+    enable(&mut db);
+    let id = create(&mut db, "Desk");
+    db.execute(
+        "INSERT INTO automation(id,owner,spec,since) VALUES(?,?,'{}',42)",
+        params![Uuid::new_v4().to_string(), id.to_string()],
+    )
+    .unwrap();
+    let cutoff = || {
+        db.query_row("SELECT since FROM automation", [], |r| r.get::<_, i64>(0))
+            .unwrap()
+    };
+    recovery::resolve(&db, false, false).unwrap();
+    assert_eq!(cutoff(), 42);
+    recovery::resolve(&db, false, true).unwrap();
+    assert!(cutoff() > 42);
+    for n in 0..100 {
+        let count = 2 + n / 10;
+        assert_eq!(
+            recovery::record(&db, recovery::project(report(count)).unwrap()).unwrap(),
+            n % 10 == 0
+        );
+    }
+    for issue in [Issue::Timeout, Issue::Displays] {
+        let mut partial = report(1);
+        partial.issues.insert(issue);
+        assert!(recovery::project(partial).is_err());
+    }
+    assert!(recovery::begin(&mut db).unwrap());
+    let pending = recovery::state(&db).unwrap().pending.unwrap();
+    assert_eq!(
+        recovery::preview(&db, pending).unwrap().apps[0]
+            .windows
+            .len(),
+        11
+    );
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM checkpoints", [], |r| r
+            .get::<_, u32>(0))
+            .unwrap(),
+        1
+    );
+}
+#[test]
+fn import_cannot_shorten_existing_retention_or_expand_preview() {
+    let mut dest = db();
+    let id = create(&mut dest, "Local");
+    point(&mut dest, id, "Base".into()).unwrap();
+    let mut source = db();
+    let foreign = create(&mut source, "Other");
+    resources::save(&mut source, foreign, &[web(9)]).unwrap();
+    Options {
+        count: 1,
+        days: 1,
+        copies: 1,
+        mib: 1,
+        ..Default::default()
+    }
+    .save(&mut source)
+    .unwrap();
+    let file = Archive::parse(&archive::export(&source, None).unwrap()).unwrap();
+    let summary = file.summary(&dest).unwrap();
+    assert!(!json(&summary).unwrap().contains("example.invalid"));
+    assert_eq!(file.resources(0).unwrap(), [web(9)]);
+    assert!(file.resources(1).is_err());
+    file.import(&mut dest, &summary, vec![choice(Copy)], true)
+        .unwrap();
+    assert!(Options::read(&dest).unwrap() == Options::default());
 }

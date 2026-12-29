@@ -46,67 +46,108 @@ pub struct Archive {
 }
 
 pub fn export(db: &Connection, ids: Option<Vec<Uuid>>) -> Result<Vec<u8>> {
-    let dashboard = workspace::load(db)?;
-    let settings = if ids.is_none() {
-        Some(Settings {
-            display: dashboard.prefs,
-            access: activation::Preferences::load(db)?.config,
-            limits: Options::read(db)?,
-        })
-    } else {
-        None
-    };
-    let ids = ids.unwrap_or_else(|| dashboard.items.into_iter().map(|w| w.id).collect());
-    if ids.len() > 5000 || ids.is_empty() && settings.is_none() {
-        return Err(BAD);
+    Batch::collect(db, ids)?.encode()
+}
+
+pub struct Batch {
+    rows: Vec<(Stored, Vec<Spec>)>,
+    settings: Option<Settings>,
+}
+impl Batch {
+    pub fn save(self, path: &Path) -> Result<()> {
+        publish(path, &self.encode()?)
     }
-    let mut rules = HashMap::<_, Vec<_>>::new();
-    for r in schedule::load(db)? {
-        rules.entry(r.owner).or_default().push(r.spec)
-    }
-    let mut size = 0;
-    let mut entries = vec![];
-    for id in ids {
-        let entry = Entry {
-            id,
-            version: Version::read(db, id)?,
-            rules: rules.remove(&id).unwrap_or_default(),
+    pub fn collect(db: &Connection, ids: Option<Vec<Uuid>>) -> Result<Self> {
+        let dashboard = workspace::load(db)?;
+        let settings = if ids.is_none() {
+            Some(Settings {
+                display: dashboard.prefs,
+                access: activation::Preferences::load(db)?.config,
+                limits: Options::read(db)?,
+            })
+        } else {
+            None
         };
-        size += json(&entry)?.len();
-        if size > MAX {
+        let ids = ids.unwrap_or_else(|| dashboard.items.iter().map(|w| w.id).collect());
+        if ids.len() > 5000 || ids.is_empty() && settings.is_none() {
+            return Err(BAD);
+        }
+        let mut items: HashMap<_, _> = dashboard.items.into_iter().map(|w| (w.id, w)).collect();
+        let mut rules = HashMap::<_, Vec<_>>::new();
+        for r in schedule::load(db)? {
+            rules.entry(r.owner).or_default().push(r.spec)
+        }
+        let mut rows = Vec::with_capacity(ids.len());
+        let mut size = 0;
+        for id in ids {
+            let row = Stored::fetch(db, items.remove(&id).ok_or(BAD)?)?;
+            size += row.resources.len() + row.layout.as_ref().map_or(0, |(a, b)| a.len() + b.len());
+            if size > MAX {
+                return Err(LARGE);
+            }
+            rows.push((row, rules.remove(&id).unwrap_or_default()))
+        }
+        Ok(Self { rows, settings })
+    }
+    pub fn encode(self) -> Result<Vec<u8>> {
+        let settings = self.settings;
+        let entries = self
+            .rows
+            .into_iter()
+            .map(|(row, rules)| {
+                Ok(Entry {
+                    id: row.item.id,
+                    version: row.decode()?,
+                    rules,
+                })
+            })
+            .collect::<Result<_>>()?;
+        let data = Archive {
+            os: if cfg!(windows) { "Windows" } else { "macOS" }.into(),
+            entries,
+            settings,
+        };
+        data.validate()?;
+        // Maps and issue sets are unordered. Don't generate a new automatic
+        // file when only the randomized serialization order changed.
+        // Canonicalize one workspace at a time. Preserve v1 ordering and
+        // avoid keeping a second complete archive as a JSON tree.
+        let mut payload = String::from(r#"{"entries":["#);
+        for (i, e) in data.entries.into_iter().enumerate() {
+            let mut entry = serde_json::to_value(e).map_err(|_| BAD)?;
+            entry.sort_all_objects();
+            if let Some(issues) = entry
+                .pointer_mut("/version/image/layout/issues")
+                .and_then(serde_json::Value::as_array_mut)
+            {
+                issues.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+            }
+            if i > 0 {
+                payload.push(',')
+            }
+            payload.push_str(&json(&entry)?);
+            if payload.len() > MAX {
+                return Err(LARGE);
+            }
+        }
+        let mut settings = serde_json::to_value(data.settings).map_err(|_| BAD)?;
+        settings.sort_all_objects();
+        payload.push_str(&format!(
+            r#"],"os":{},"settings":{}}}"#,
+            json(&data.os)?,
+            json(&settings)?
+        ));
+        let encoded = json(&Envelope {
+            format: "workspace-manager".into(),
+            version: 1,
+            sha256: fingerprint(&payload),
+            payload,
+        })?;
+        if encoded.len() > MAX {
             return Err(LARGE);
         }
-        entries.push(entry)
+        Ok(encoded.into_bytes())
     }
-    let data = Archive {
-        os: if cfg!(windows) { "Windows" } else { "macOS" }.into(),
-        entries,
-        settings,
-    };
-    data.validate()?;
-    // Maps and issue sets are unordered. Don't generate a new automatic
-    // file when only the randomized serialization order changed.
-    let mut value = serde_json::to_value(data).map_err(|_| BAD)?;
-    value.sort_all_objects();
-    for entry in value["entries"].as_array_mut().ok_or(BAD)? {
-        if let Some(issues) = entry
-            .pointer_mut("/version/image/layout/issues")
-            .and_then(serde_json::Value::as_array_mut)
-        {
-            issues.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
-        }
-    }
-    let payload = json(&value)?;
-    let encoded = json(&Envelope {
-        format: "workspace-manager".into(),
-        version: 1,
-        sha256: fingerprint(&payload),
-        payload,
-    })?;
-    if encoded.len() > MAX {
-        return Err(LARGE);
-    }
-    Ok(encoded.into_bytes())
 }
 
 #[derive(Serialize, PartialEq)]
@@ -124,7 +165,7 @@ pub struct Row {
     current: Option<String>,
     apps: usize,
     windows: usize,
-    resources: Vec<Resource>,
+    resources: usize,
     rules: usize,
     incompatible: bool,
 }
@@ -206,6 +247,12 @@ impl Archive {
     fn foreign(&self) -> bool {
         (self.os == "Windows") != cfg!(windows)
     }
+    pub fn resources(&self, index: usize) -> Result<&[Resource]> {
+        self.entries
+            .get(index)
+            .map(|e| e.version.resources.as_slice())
+            .ok_or(BAD)
+    }
     pub fn summary(&self, db: &Connection) -> Result<Summary> {
         let mut items = vec![];
         let mut used = HashSet::new();
@@ -235,15 +282,21 @@ impl Archive {
                 return Err(BAD);
             }
             let (apps, windows) = v.image.as_ref().map_or((0, 0), Image::counts);
-            let current = conflict.map(|id| Version::read(db, id)).transpose()?;
+            let current = conflict
+                .map(|id| Stored::fetch(db, workspace::existing(db, id)?))
+                .transpose()?;
             items.push(Row {
-                existing: current.as_ref().map(|v| v.data.name.clone()),
-                current: current.map(|v| v.digest()).transpose()?,
+                existing: current.as_ref().map(|v| v.item.data.name.clone()),
+                // Bind the review to the exact stored rows, including snapshot UUID,
+                // without reparsing every destination path while holding SQLite.
+                current: current
+                    .map(|v| json(&(v.item, v.layout, v.resources)).map(|s| fingerprint(&s)))
+                    .transpose()?,
                 name: v.data.name.clone(),
                 conflict,
                 apps,
                 windows,
-                resources: v.resources.clone(),
+                resources: v.resources.len(),
                 rules: e.rules.len(),
                 incompatible: self.foreign(),
             });
@@ -311,6 +364,7 @@ impl Archive {
                     r.target = target;
                     r.directory.clear();
                     r.new_window = false;
+                    r.validate_for(cfg!(windows))?;
                 } else if foreign && r.kind != resources::Kind::Website {
                     return Err("Relocate or omit foreign paths");
                 }
@@ -320,7 +374,9 @@ impl Archive {
                 return Err(BAD);
             }
             v.resources = list;
-            let item = v.write(&tx, replace)?;
+            // parse validated the immutable source. Only picker substitutions
+            // above can change targets. Avoid another URL pass under the writer.
+            let item = v.write_validated(&tx, replace)?;
             remap.insert(e.id, item.id);
             // Replacing a destination must not activate the incoming configuration.
             tx.execute(
@@ -381,6 +437,20 @@ impl Archive {
             limits.recovery = old.recovery;
             limits.minutes = old.minutes;
             limits.backups = old.backups;
+            // A portable file cannot silently tighten an existing deletion policy.
+            if tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM revisions) OR EXISTS(SELECT 1 FROM local_backups)",
+                    [],
+                    |r| r.get::<_, bool>(0),
+                )
+                .map_err(|_| DB)?
+            {
+                limits.days = limits.days.max(old.days);
+                limits.mib = limits.mib.max(old.mib);
+                limits.count = limits.count.max(old.count);
+                limits.copies = limits.copies.max(old.copies);
+            }
             for (key, value) in [
                 ("theme", s.display.theme),
                 ("view", s.display.view),
@@ -399,23 +469,40 @@ impl Archive {
     }
 }
 pub fn open(path: &Path) -> Result<Archive> {
+    if !fs::symlink_metadata(path).map_err(|_| IO)?.is_file() {
+        return Err(IO);
+    }
     let f = fs::File::open(path).map_err(|_| IO)?;
     if !f.metadata().map_err(|_| IO)?.is_file() {
         return Err(IO);
     }
-    let mut bytes = vec![];
+    let len = f.metadata().map_err(|_| IO)?.len();
+    if len > MAX as u64 {
+        return Err(LARGE);
+    }
+    let mut bytes = Vec::with_capacity(len as usize + 1);
     f.take(MAX as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| IO)?;
     Archive::parse(&bytes)
 }
+#[cfg(test)]
 pub fn write(path: &Path, bytes: &[u8]) -> Result<()> {
     Archive::parse(bytes)?;
+    publish(path, bytes)
+}
+fn publish(path: &Path, bytes: &[u8]) -> Result<()> {
+    publish_with(path, |file| file.write_all(bytes))
+}
+pub(super) fn publish_with(
+    path: &Path,
+    fill: impl FnOnce(&mut fs::File) -> std::io::Result<()>,
+) -> Result<()> {
     if path.extension().is_none_or(|s| s != "wmb") {
         return Err("Choose a new .wmb file");
     }
     let mut file = tempfile::NamedTempFile::new_in(path.parent().ok_or(IO)?).map_err(|_| IO)?;
-    file.write_all(bytes).map_err(|_| IO)?;
+    fill(file.as_file_mut()).map_err(|_| IO)?;
     file.as_file().sync_all().map_err(|_| IO)?;
     file.persist_noclobber(path)
         .map_err(|_| "Choose an unused backup filename")?;
@@ -429,14 +516,18 @@ pub struct Job {
     bytes: Vec<u8>,
     digest: String,
 }
-impl Job {
+pub struct Plan {
+    folder: PathBuf,
+    batch: Batch,
+    old: Option<(String, String)>,
+}
+impl Plan {
     pub fn prepare(db: &Connection) -> Result<Option<Self>> {
         if !Options::read(db)?.backups {
             return Ok(None);
         }
         let folder = folder(db)?.ok_or(IO)?;
-        let bytes = export(db, None)?;
-        let digest = fingerprint(std::str::from_utf8(&bytes).map_err(|_| BAD)?);
+
         let old: Option<(String, String)> = db
             .query_row(
                 "SELECT id,digest FROM local_backups WHERE folder=? ORDER BY rowid DESC LIMIT 1",
@@ -445,13 +536,28 @@ impl Job {
             )
             .optional()
             .map_err(|_| DB)?;
+        Ok(Some(Self {
+            folder,
+            old,
+            batch: Batch::collect(db, None)?,
+        }))
+    }
+    pub fn encode(self) -> Result<Option<Job>> {
+        let Self { folder, batch, old } = self;
+        validate_folder(&folder)?;
+        let bytes = batch.encode()?;
+        let digest = fingerprint(std::str::from_utf8(&bytes).map_err(|_| BAD)?);
         if let Some((id, previous)) = old {
             let key: Uuid = id.parse().map_err(|_| BAD)?;
-            if previous == digest && folder.join(format!("Workspace-{key}.wmb")).is_file() {
+            let path = folder.join(format!("Workspace-{key}.wmb"));
+            if previous == digest
+                && path.try_exists().map_err(|_| IO)?
+                && matches_digest(&path, &digest)?
+            {
                 return Ok(None);
             }
         }
-        Ok(Some(Self {
+        Ok(Some(Job {
             folder,
             id: Uuid::new_v4(),
             stamp: workspace::now()?,
@@ -459,8 +565,41 @@ impl Job {
             digest,
         }))
     }
+}
+pub fn validate_folder(folder: &Path) -> Result<()> {
+    if !folder.is_absolute() {
+        return Err(IO);
+    }
+    #[cfg(windows)]
+    if !crate::platform::fixed_drive(folder.to_str().ok_or(IO)?) {
+        return Err(IO);
+    }
+    if !fs::symlink_metadata(folder).map_err(|_| IO)?.is_dir() {
+        return Err(IO);
+    }
+    Ok(())
+}
+fn matches_digest(path: &Path, digest: &str) -> Result<bool> {
+    use sha2::{Digest, Sha256};
+    if !fs::symlink_metadata(path).map_err(|_| IO)?.is_file() {
+        return Err(IO);
+    }
+    let mut file = fs::File::open(path).map_err(|_| IO)?.take(MAX as u64 + 1);
+    let mut hash = Sha256::new();
+    let mut buf = [0; 16384];
+    loop {
+        let n = file.read(&mut buf).map_err(|_| IO)?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buf[..n]);
+    }
+    Ok(file.limit() > 0 && crate::platform::hex_digest(&hash.finalize()) == digest)
+}
+impl Job {
     pub fn publish(&self) -> Result<()> {
-        write(
+        validate_folder(&self.folder)?;
+        publish(
             &self.folder.join(format!("Workspace-{}.wmb", self.id)),
             &self.bytes,
         )
@@ -487,6 +626,9 @@ pub struct Expired {
 }
 pub fn expired(db: &Connection) -> Result<Vec<Expired>> {
     let settings = Options::read(db)?;
+    if !settings.backups {
+        return Ok(vec![]);
+    }
     let folder = folder(db)?.ok_or(IO)?;
     let mut q = db
         .prepare(
@@ -520,14 +662,9 @@ pub fn expired(db: &Connection) -> Result<Vec<Expired>> {
 }
 impl Expired {
     pub fn remove(self) -> Result<String> {
+        validate_folder(self.path.parent().ok_or(IO)?)?;
         if self.path.try_exists().map_err(|_| IO)? {
-            let mut body = String::new();
-            fs::File::open(&self.path)
-                .map_err(|_| IO)?
-                .take(MAX as u64 + 1)
-                .read_to_string(&mut body)
-                .map_err(|_| IO)?;
-            if fingerprint(&body) != self.digest {
+            if !matches_digest(&self.path, &self.digest)? {
                 return Err("Backup changed outside Workspace Manager");
             }
             fs::remove_file(self.path).map_err(|_| IO)?;

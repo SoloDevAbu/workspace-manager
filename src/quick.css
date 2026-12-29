@@ -1,51 +1,60 @@
 .palette {
-  min-height: 0;
   height: 100%;
   display: flex;
   flex-direction: column;
   width: 100%;
   min-width: 0;
+  background: var(--bg);
 }
-.palette label,
+.palette header,
 .palette [role="option"] {
   display: flex;
   align-items: center;
   gap: 12px;
 }
-.palette label {
-  padding: 12px 18px;
+.palette header {
+  padding: 11px 18px;
   border-bottom: 1px solid var(--line);
+  color: var(--muted);
 }
-.palette input {
+.palette input[type="search"] {
   flex: 1;
-  padding: 6px 0;
+  color: var(--ink);
   min-width: 0;
   font-size: 16px;
   border: none;
+  padding: 0;
+  height: 36px;
   outline: 0;
   background: none;
 }
-.palette label:focus-within {
+.palette header:focus-within {
+  color: var(--accent);
   border-color: var(--accent);
 }
 .palette button,
-kbd {
-  padding: 3px 7px;
+.palette kbd {
+  padding: 2px 6px;
   border: 1px solid var(--line);
   border-radius: 5px;
   font: 12px system-ui;
   color: var(--muted);
   background: var(--bg);
+  white-space: nowrap;
 }
 #results {
   overflow: auto;
   padding: 8px;
   flex: 1;
 }
+#results p {
+  text-align: center;
+  margin-top: 12vh;
+}
 .palette [role="option"] {
   cursor: pointer;
   padding: 8px 12px;
-  border-radius: 8px;
+  border-radius: 7px;
 }
 .palette [role="option"]:hover {
   background: var(--side);
@@ -58,22 +67,28 @@ kbd {
 .palette .badge {
   width: 30px;
   height: 30px;
-  background-color: var(--side);
+  border-radius: 8px;
 }
 .palette .badge svg {
   width: 17px;
   height: 17px;
 }
 .palette b {
-  font-weight: 550;
+  font-weight: 560;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   margin-right: auto;
 }
+.palette [aria-label="Favorite"] {
+  width: 14px;
+  fill: #f7bb4a;
+  color: light-dark(#a9690b, #f7bb4a);
+}
 .palette footer {
+  background: var(--side);
   margin: 0;
-  padding: 11px 18px;
+  padding: 10px 18px;
   gap: 22px;
   font-size: 12px;
   color: var(--muted);

@@ -17,7 +17,16 @@ test("offline browser lifecycle and saved preferences", async ({
   await expect(page.getByRole("alert")).toHaveText("Name already in use");
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Name", { exact: true }).fill("Studio");
-  await dialog.getByLabel(/Description/).fill("Audio production");
+  const description = dialog.getByLabel(/Description/);
+  await description.fill("x".repeat(501));
+  await dialog.getByRole("button", { name: "Create workspace" }).click();
+  await expect(description).toBeFocused();
+  await expect(description).toHaveAccessibleDescription(/500 characters/);
+  await expect(dialog.getByLabel("Name", { exact: true })).toHaveAttribute(
+    "aria-invalid",
+    "false",
+  );
+  await description.fill("Audio production");
   await dialog.getByRole("button", { name: "Music" }).click();
   await dialog.getByRole("button", { name: "Teal" }).click();
   await dialog.getByRole("button", { name: "Create workspace" }).click();

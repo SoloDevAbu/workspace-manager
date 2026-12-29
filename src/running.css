@@ -2,31 +2,35 @@
   overflow-wrap: anywhere;
 }
 .running .toolbar {
-  margin-bottom: 12px;
+  margin: 18px 0 12px;
 }
 .caption {
-  margin: 6px 0 22px;
+  margin: 6px 0 16px;
 }
 .guidance,
 .displays section,
 .appRow {
-  border-radius: 12px;
+  border-radius: 10px;
   border: 1px solid var(--line);
-  margin: 10px 0;
+  margin: 8px 0;
+  background: var(--bg);
 }
 .guidance,
 .displays section {
-  padding: 16px;
+  padding: 14px;
+}
+.guidance {
   background: var(--side);
 }
-.guidance button {
+.guidance button,
+.settings-group > button {
   background: var(--wash);
   color: var(--accent);
   margin-top: 8px;
 }
 .displays {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 225px), 1fr));
   gap: 10px;
 }
 .displays strong,
@@ -37,19 +41,37 @@
   gap: 10px;
 }
 .displays strong {
-  margin-bottom: 7px;
+  margin-bottom: 5px;
 }
-.displays svg,
-.appIcon {
+.displays strong span {
+  height: 16px;
+  max-width: 42px;
+  border: 1.5px solid var(--accent);
+  background: var(--wash);
+  border-radius: 3px;
+}
+.displays p,
+.windowRow {
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+}
+.displays summary {
   color: var(--accent);
+  font-size: 12px;
+  margin-top: 5px;
 }
 .running small {
   display: block;
 }
+.app-count {
+  font-size: 13px;
+  font-weight: 550;
+}
 .appSummary {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   text-align: left;
-  padding: 14px 16px;
+  padding: 11px 14px;
   color: var(--ink);
 }
 .appLabel {
@@ -58,15 +80,12 @@
 }
 .appIcon {
   justify-content: center;
-  border-radius: 9px;
+  border-radius: 8px;
   background: var(--wash);
-  width: 36px;
-  height: 36px;
+  color: var(--accent);
+  width: 32px;
+  height: 32px;
   flex: none;
-}
-.appIcon svg {
-  width: 20px;
-  height: 20px;
 }
 .appSummary[aria-expanded="true"] > svg {
   transform: rotate(180deg);
@@ -76,30 +95,24 @@
   grid-template-columns: 3fr 2fr;
   gap: 12px;
   border-top: 1px solid var(--line);
-  padding: 14px 20px 14px 62px;
-  font-size: 13px;
+  padding: 10px 14px 10px 56px;
 }
 .windowRow p,
 .appLabel small {
-  margin-top: 3px;
+  margin-top: 2px;
 }
 .running .empty {
   margin-top: 20px;
 }
 @media (max-width: 600px) {
-  nav {
-    flex-wrap: wrap;
-  }
-  nav button {
-    width: calc(50% - 4px);
-  }
   .appSummary {
-    padding: 12px;
+    padding: 10px;
     gap: 7px;
   }
   .windowRow {
     grid-template-columns: 1fr;
     padding: 12px 16px;
+    gap: 6px;
   }
   .running .search {
     max-width: none;
@@ -109,46 +122,41 @@
     flex-wrap: wrap;
   }
 }
-main header,
-.capture header {
-  flex-wrap: wrap;
-}
-main h1,
-.capture header strong {
-  margin-right: auto;
-}
 dialog.capture {
   width: min(820px, 96vw);
-}
-.capture header {
-  margin: 8px 0 16px;
+  scroll-padding-top: 112px;
 }
 .capture header + p {
   font-size: 13px;
+  margin: 6px 0;
 }
 .capture header:nth-of-type(2) {
   position: sticky;
-  top: -24px;
+  top: -22px;
   z-index: 1;
   padding: 12px 0;
   background: var(--bg);
   border-bottom: 1px solid var(--line);
+  margin-bottom: 8px;
+}
+.capture > label input {
+  display: block;
+  width: 100%;
+  margin: 6px 0 14px;
 }
 .groupHeading {
   display: flex;
   align-items: center;
 }
-.capture .groupHeading {
-  padding-left: 16px;
+.capture .groupHeading,
+.capture .windowRow {
+  padding-left: 13px;
 }
 .capture input[type="checkbox"] {
   width: 16px;
   height: 16px;
   vertical-align: middle;
   cursor: pointer;
-}
-.capture .windowRow {
-  padding-left: 16px;
 }
 summary {
   cursor: pointer;
@@ -157,8 +165,15 @@ details small,
 dialog section p small {
   display: block;
 }
-details p {
-  margin-top: 6px;
+details p,
+.settings-group details {
+  margin-top: 8px;
+}
+.settings-group summary,
+.screens summary {
+  padding: 5px 0;
+  font-size: 13px;
+  color: var(--accent);
 }
 .screens > div,
 .screens label {
@@ -178,14 +193,19 @@ details p {
 }
 .screens svg {
   width: 100%;
-  height: 84px;
+  height: 78px;
   display: block;
   color: var(--accent);
+  overflow: visible;
   margin: 10px 0;
 }
 .screens select {
   max-width: 100%;
   font: inherit;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  padding: 6px;
+  border-radius: 7px;
 }
 .screens label {
   margin: 6px 0;
@@ -196,4 +216,7 @@ details p {
 }
 .screens + .primary {
   margin: 0 8px 8px 0;
+}
+.delete-layout {
+  color: light-dark(#ac2d40, #ff98aa);
 }

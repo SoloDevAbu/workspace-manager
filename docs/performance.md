@@ -241,3 +241,28 @@ The Linux WebKit debug smoke measured 1.276 s through navigation and exit, 106.6
 | Total | 106,068 | 110,377 | 111,800 |
 
 Phase 10 left 113 base bytes. The first build measured 98,527 including the new panel in base. Reusing icons and splitting only the dedicated dynamic module and CSS keeps the existing guards. The total adds the same 4,800-byte allowance to 107,000. No new frontend dependency. Only 96 base bytes remain, so profile shared code before further additions.
+
+See the [Phase 11.1 audit](audit-11.1.md) for the archive, idle, editor, startup, switching and asset comparisons and limits of the measurements.
+
+## Phase 12 desktop redesign
+
+Production Vite build, Node 24.22.3 on Linux. `pnpm budget` sums individually gzipped JS and CSS assets. Main and quick include shared imports and overlap with base. Base plus the four named deferred entries equals total.
+
+| Asset group | Phase 11.1 | Phase 12 | Guard |
+| --- | ---: | ---: | ---: |
+| Main startup | 81,719 | 83,797 | 85,000 |
+| Quick switcher | 77,358 | 76,298 | 80,000 |
+| Base | 92,970 | 97,637 | 98,500 |
+| Editor | 9,095 | 9,164 | 9,500 |
+| Automation | 3,076 | 3,138 | 3,500 |
+| Protection | 4,393 | 4,615 | 4,800 |
+| Getting started | — | 1,812 | 2,000 |
+| Total | 109,534 | 116,366 | 117,500 |
+
+The first redesign build measured 84,438 startup, 99,149 under the old base definition and 116,067 total. Moving detection styles to the shared details import dropped startup to 83,754 at a small cost to combined compression. The final build includes validation and shortcut feedback. Switcher styles are isolated, yielding a 1,060 byte improvement relative to Phase 11.1.
+
+Under the old accounting, final base would be **99,449 / 94,000**. Giving the guide its own dynamic-entry check leaves **97,637** for the dashboard, shared and remaining assets. The additional 4,667 bytes over Phase 11.1 include responsive layouts, visible geometry previews, recent navigation, shortcut and focus handling and secondary screen styles. Shared code still counts toward base. Increase base to 98,500 and combined output from 111,800 to 117,500, leaving 863 and 1,134 bytes respectively. No new fonts, packages, images or runtime fetches from external services. Documentation screenshots are outside the app bundle.
+
+One Linux debug WebKit smoke under Xvfb launched through navigation and exit in 3.002 s. Fresh builder, cumulative first window, cumulative health, SQLite, records and React were 14.43 / 553.04 / 2,207.97 / 1.60 / 0.14 / 184 ms. Idle host 107.0 MiB at 0.3% CPU and children 151.37 MiB, versus Phase 11.1 medians of 107.5 and 153.01 MiB. Elapsed startup exceeded the earlier 1.232 s median. Most elapsed time preceded the health call. Smoke opens the ordinary dashboard without the guide. This single sample establishes neither a startup trend nor long-term stability.
+
+Two Chromium workers with concurrent Rust validation measured 873.8 ms to the first 48 of 1,000 workspaces, 24.4 ms to the filtered DOM and switcher input medians of 4.7 / 6.9 ms for 100 / 1,000 entries. These loaded-host samples are functional checks. Compare isolated measurements before inferring regressions. See the Phase 12 pull request for editor samples and target-runner results.

@@ -25,24 +25,23 @@ function entry(name) {
 const total = [...sizes.values()].reduce((a, b) => a + b, 0);
 const main = entry("index.html"),
   quick = entry("quick.html");
-// Exclude only dedicated lazy entries and their CSS. Shared chunks and
-// integration code still count against the Phase 9 base.
-const deferred = manifest["src/editor/Editor.tsx"];
-const editor = [deferred.file, ...(deferred.css ?? [])].reduce(
-  (sum, f) => sum + sizes.get(f),
-  0,
-);
-const rules = manifest["src/Automation.tsx"];
-const automation = [rules.file, ...(rules.css ?? [])].reduce(
-  (sum, f) => sum + sizes.get(f),
-  0,
-);
-const vault = manifest["src/Protection.tsx"];
-const protection = [vault.file, ...(vault.css ?? [])].reduce(
-  (sum, f) => sum + sizes.get(f),
-  0,
-);
-const base = total - editor - automation - protection;
+// Exclude only the dedicated dynamic entry and its CSS. All shared chunks,
+// integration code and dashboard preview code still count against base.
+function deferred(source) {
+  const chunk = manifest[source];
+  if (!chunk?.isDynamicEntry) throw Error("Expected lazy entry " + source);
+  const bytes = [chunk.file, ...(chunk.css ?? [])].reduce(
+    (sum, f) => sum + sizes.get(f),
+    0,
+  );
+  if (!bytes) throw Error("Missing assets for " + source);
+  return bytes;
+}
+const editor = deferred("src/editor/Editor.tsx");
+const automation = deferred("src/Automation.tsx");
+const protection = deferred("src/Protection.tsx");
+const welcome = deferred("src/Welcome.tsx");
+const base = total - editor - automation - protection - welcome;
 console.log("Gzipped JS + CSS bytes", {
   main,
   quick,
@@ -50,23 +49,19 @@ console.log("Gzipped JS + CSS bytes", {
   editor,
   automation,
   protection,
+  welcome,
   total,
 });
 if (
   !main ||
   !quick ||
-  !deferred.isDynamicEntry ||
-  !editor ||
   main > 85000 ||
   quick > 80000 ||
-  base > 94000 ||
+  base > 98500 ||
   editor > 9500 ||
-  !rules.isDynamicEntry ||
-  !automation ||
   automation > 3500 ||
-  !vault.isDynamicEntry ||
-  !protection ||
   protection > 4800 ||
-  total > 111800
+  welcome > 2000 ||
+  total > 117500
 )
   throw Error("Check frontend bundle");

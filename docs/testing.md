@@ -141,3 +141,35 @@ On an authorized Mac, the fixture also requires AppKit miniaturize and deminiatu
 - With current dist run `pnpm e2e protection.spec`. Set PROTECTION_SCREENSHOT=1 to update synthetic screenshots. The mocked browser tests verify recovery confirmation, competing offers, normal launch review, search, stale history and per-entry decisions.
 - The existing Windows x64 and macOS ARM64 native smoke requires RECOVERY_FIXTURE_OK after filtering the scan to the two-window test process. It exports the selected placement, imports into a clean isolated database, creates a point, simulates a dirty restart, recovers a selected window and validates it through the restoration reader. The existing real movement tests remain separate. The same job requires Phase 10 listener setup and teardown, plus review-only startup on interactive sessions. Non-interactive review skips must be reported. No shared runner sets login preferences.
 - On a dedicated device with synthetic work only, opt in to checkpoints, confirm two intervals on an unchanged desktop, move a fixture, wait for commit, interrupt the app, then relaunch with login/startup rules. Check no duplicate or unattended activation. Dismiss, reopen and select a single window. Decline launch, retry, then approve only the fixture and verify placement. Repeat after reboot and permission changes. Check native pickers, read-only and full volumes, removable media and imports on the other OS. Delete the synthetic files and turn off recovery afterwards.
+
+## Phase 11.1 audit
+
+Use a current production dist for browser diagnostics. Run the Phase 8.1 commands with three single-worker repeats for both original and distinct workloads, then EDITOR_SOAK=50. From src-tauri run the normal suite with `cargo test --locked --features tauri/custom-protocol -- --nocapture --test-threads=1` for aggregate stage counters. For isolated Linux diagnostics, run these separately on an idle host.
+
+```sh
+cargo test --locked --features tauri/custom-protocol --bin workspace-manager _idle -- --ignored --nocapture --test-threads=1
+cargo test --locked --no-default-features --lib large_archive -- --ignored --nocapture
+```
+
+For peak RSS measure the compiled test process separately from Cargo. The near-limit test allocates hundreds of MiB and stays out of normal CI. History, rollback, destination loss, SQLite page exhaustion, injected short publication, manifest failure, symlink and replacement checks, retention floors, scheduler cutoff and repeated checkpoint tests remain in the ordinary suite. No real volume is filled.
+
+The native probe now creates a new directory under the temporary test root, exports and reads a real file, imports into a clean SQLite file, closes and reopens it with a pending checkpoint and selects a single fixture placement. The movement, minimization and undo process runs from this recovered database. Independent geometry and start counters remain mandatory where placement is supported. Original resource and edited-layout relaunch stages still use the original isolated database. Keep the Phase 10 observer and review-only startup probe, including explicit noninteractive skips. Never enable OS login or enumerate personal desktops for these tests.
+
+Both matrix legs use standard runners. macos-26 is a standard Apple Silicon label. Check Rust host output, Accessibility mode, listener and consent markers, recovered fixture, downloaded DMG verification and ARM64 inspection separately. A runner-acquisition cancellation gives no execution evidence. Retry just that job. Keep exact-tree validation dependent on both platforms.
+
+Installer names include the run attempt. Always fetch the exact artifact ID output by the current upload. GitHub can expose an earlier artifact during a rerun. Allow one download retry after five seconds on transport failure. Every attempt must pass byte comparison against the local build and the platform-specific checks before earning the reuse marker.
+
+## Phase 12 interface checks
+
+Run `pnpm e2e experience.spec.ts welcome.spec.ts workspaces.spec.ts` against production assets. The browser checks exercise guide dismissal across reloads, reopening in Settings, editable starters, explicit permission requests, form error focus, keyboard menus, Recent, search and both themes. The library fixture checks visible SVG geometry, batches, cache reuse, no full snapshot fetch, title clipping and card bounds from 400 to 1920 CSS pixels. Rust tests cover projection, clipping, density limits, invalid and stale IDs, privacy and idempotent completion.
+
+To refresh the [visual review](phase-12.md), use a built dist and synthetic fixtures only. The following optional run also exercises the secondary interfaces.
+
+```sh
+LIBRARY_SHOTS=after WELCOME_SCREENSHOT=1 QUICK_SCREENSHOT=1 \
+EDITOR_SCREENSHOT=1 RESTORE_SCREENSHOT=1 MONITOR_SCREENSHOT=1 \
+PROTECTION_SCREENSHOT=1 RESOURCE_SCREENSHOT=1 AUTOMATION_SCREENSHOT=1 SWITCH_SCREENSHOT=1 \
+DETECTION_SCREENSHOT=1 CAPTURE_SCREENSHOT=1 pnpm e2e --grep-invert 'Editor benchmark'
+```
+
+Inspect the light and dark grid, compact list, narrow navigation, focus rings, guide, selection counts and approval wording. Keep the before images pinned to Phase 11.1. Browser fixtures simulate native commands. Check high contrast, screen readers, actual platform fonts, tray focus, permission prompts and fractional scaling on target hardware separately.

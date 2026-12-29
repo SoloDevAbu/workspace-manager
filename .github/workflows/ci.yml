@@ -102,7 +102,7 @@ jobs:
             format: nsis
             ext: exe
             host: x86_64-pc-windows-msvc
-          - os: macos-15
+          - os: macos-26
             format: dmg
             ext: dmg
             host: aarch64-apple-darwin
@@ -129,14 +129,26 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
-      - name: Native validation
+      - name: Native target and formatting
         working-directory: src-tauri
         run: |
           rustc -vV | grep -F 'host: ${{ matrix.host }}'
           cargo fmt --check
-          cargo clippy --locked --all-targets --features tauri/custom-protocol -- -D warnings
-          cargo test --locked --features tauri/custom-protocol
-          cargo build --locked --features tauri/custom-protocol
+      - name: Desktop Clippy including Tauri commands
+        working-directory: src-tauri
+        run: cargo clippy --locked --all-targets --features tauri/custom-protocol -- -D warnings
+      - name: Native unit and integration tests
+        working-directory: src-tauri
+        run: |
+          # Keep failing test names visible when the log service is unavailable.
+          set -o pipefail
+          cargo test --locked --features tauri/custom-protocol | awk '
+            {print}
+            /^test [a-zA-Z0-9_:]+ \.\.\. FAILED$/ {print "::error::Failed Rust test " $2}
+          '
+      - name: Build desktop
+        working-directory: src-tauri
+        run: cargo build --locked --features tauri/custom-protocol
       - run: python scripts/smoke.py
         env:
           WM_TRAY_SOAK_SECONDS: ${{ needs.web.outputs.soak }}
@@ -149,14 +161,28 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: installer
         with:
-          name: debug-${{ matrix.format }}
+          name: debug-${{ matrix.format }}-${{ github.run_attempt }}
           compression-level: 0 # NSIS and DMG payloads are already compressed
           path: payload/
           retention-days: 1
           if-no-files-found: error
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      # A rerun can see the previous DMG while a fresh upload is being indexed.
+      # Only retry transport. The original payload must still compare byte for byte.
+      - name: Download this attempt's installer
+        id: fetch
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
         with:
-          name: debug-${{ matrix.format }}
+          artifact-ids: ${{ steps.installer.outputs.artifact-id }}
+          path: downloaded
+      - if: steps.fetch.outcome == 'failure'
+        run: sleep 5
+      - name: Retry exact installer ID via the Actions REST API
+        if: steps.fetch.outcome == 'failure'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          artifact-ids: ${{ steps.installer.outputs.artifact-id }}
           path: downloaded
       - run: cmp payload/*.${{ matrix.ext }} downloaded/*.${{ matrix.ext }}
       - if: runner.os == 'macOS'

@@ -61,6 +61,8 @@ pub fn remember(db: &Connection, id: Uuid) -> Result<()> {
 }
 pub fn project(report: Report) -> Result<Image> {
     if report.access == Access::Limited
+        || report.issues.contains(&Issue::Displays)
+        || report.issues.contains(&Issue::Timeout)
         || report.apps.len() > 4096
         || report.displays.is_empty()
         || report.apps.iter().map(|a| a.windows.len()).sum::<usize>() > 4096
@@ -131,12 +133,15 @@ fn read(db: &Connection, key: Uuid) -> Result<Image> {
 pub fn preview(db: &Connection, key: Uuid) -> Result<Layout> {
     Ok(read(db, key)?.layout)
 }
-pub fn resolve(db: &Connection, discard: bool) -> Result<()> {
+pub fn resolve(db: &Connection, discard: bool, held: bool) -> Result<()> {
     if discard {
         db.execute_batch(
             "DELETE FROM checkpoints WHERE slot='pending'; UPDATE recovery SET active=NULL",
         )
         .map_err(|_| DB)?;
+    }
+    if !held {
+        return Ok(());
     }
     // No catch-up backlog may race a recovery decision.
     db.execute(
@@ -151,6 +156,7 @@ pub fn recover(
     key: Uuid,
     selection: Vec<Uuid>,
     name: String,
+    held: bool,
 ) -> Result<Workspace> {
     let tx = db.transaction().map_err(|_| DB)?;
     let mut image = read(&tx, key)?;
@@ -185,7 +191,7 @@ pub fn recover(
     let w = v.write(&tx, None)?;
     tx.execute("DELETE FROM checkpoints WHERE slot='pending'", [])
         .map_err(|_| DB)?;
-    resolve(&tx, false)?;
+    resolve(&tx, false, held)?;
     tx.commit().map_err(|_| DB)?;
     Ok(w)
 }

@@ -15,7 +15,14 @@ test("synthetic desktop navigation and manual refresh", async ({ page }) => {
       isTauri: true,
       probes: 0,
       __TAURI_INTERNALS__: {
+        transformCallback: () => 1,
         invoke: async (command: string) => {
+          if (command === "access_connect")
+            return {
+              config: { keys: { switch: "Ctrl+Alt+K" }, tray: true },
+              failed: [],
+              tray_available: true,
+            };
           if (command === "health")
             return [
               "Windows",
@@ -48,7 +55,9 @@ test("synthetic desktop navigation and manual refresh", async ({ page }) => {
   await expect(page.getByText("Display 2 · 96 DPI")).toBeVisible();
   if (process.env.DETECTION_SCREENSHOT) {
     await row.evaluate((el) => el.blur());
-    await page.screenshot({ path: "docs/screenshots/running-apps.png" });
+    await page.screenshot({
+      path: "docs/screenshots/phase12/running-apps.png",
+    });
   }
   await page.getByRole("searchbox").fill("overview");
   await expect(page.getByText("1 app · 1 window · 2 displays")).toBeVisible();
@@ -76,7 +85,14 @@ test("limited access retains real layout controls without automatic prompts", as
     Object.assign(window, {
       isTauri: true,
       __TAURI_INTERNALS__: {
+        transformCallback: () => 1,
         invoke: async (command: string) => {
+          if (command === "access_connect")
+            return {
+              config: { keys: { switch: "Ctrl+Alt+K" }, tray: true },
+              failed: [],
+              tray_available: true,
+            };
           if (command === "health")
             return [
               "macOS",
@@ -132,7 +148,9 @@ test("limited access retains real layout controls without automatic prompts", as
   if (process.env.DETECTION_SCREENSHOT) {
     await page.mouse.move(0, 0);
     await row.evaluate((el) => el.blur());
-    await page.screenshot({ path: "docs/screenshots/running-limited.png" });
+    await page.screenshot({
+      path: "docs/screenshots/phase12/running-limited.png",
+    });
   }
 });
 
@@ -213,10 +231,17 @@ test("capture selection, review, cancel, update and remove a synthetic layout", 
       isTauri: true,
       events: [],
       __TAURI_INTERNALS__: {
+        transformCallback: () => 1,
         invoke: async (command: string, args: unknown) => {
           const log = (window as typeof window & { events: unknown[] }).events;
           log.push([command, args]);
           switch (command) {
+            case "access_connect":
+              return Promise.resolve({
+                config: { keys: { switch: "Ctrl+Alt+K" }, tray: true },
+                failed: [],
+                tray_available: true,
+              });
             case "health":
               return ["Windows", false, { items: [item], prefs }];
             case "begin_capture":
@@ -271,7 +296,7 @@ test("capture selection, review, cancel, update and remove a synthetic layout", 
   await page.getByRole("button", { name: /Atlas Editor/ }).click();
   await page.getByRole("checkbox", { name: "Select Design system" }).uncheck();
   if (process.env.CAPTURE_SCREENSHOT)
-    await page.screenshot({ path: "docs/screenshots/capture.png" });
+    await page.screenshot({ path: "docs/screenshots/phase12/capture.png" });
   await click("Review");
   await expect(page.getByText(/Project overview/)).toBeVisible();
   await page.keyboard.press("Escape");
@@ -287,7 +312,8 @@ test("capture selection, review, cancel, update and remove a synthetic layout", 
   await page.getByRole("checkbox", { name: "Select Project overview" }).check();
   await click("Review");
   await click("Save layout");
-  await expect(page.getByText(/1 app · 1 window · Captured/)).toBeVisible();
+  await expect(page.locator("article .meta")).toContainText("1 app · 1 window");
+  await expect(page.locator("article .meta span")).toContainText("Captured");
   expect(await events()).toContainEqual([
     "save_capture",
     {
@@ -317,7 +343,7 @@ test("capture selection, review, cancel, update and remove a synthetic layout", 
   await page.locator("summary").filter({ hasText: "Atlas Editor" }).click();
   await expect(page.getByText(/Maximized.*-1920/)).toBeVisible();
   if (process.env.CAPTURE_SCREENSHOT)
-    await page.screenshot({ path: "docs/screenshots/saved.png" });
+    await page.screenshot({ path: "docs/screenshots/phase12/saved.png" });
   await click("Delete layout");
   await click("Confirm layout deletion");
   await expect(page.getByText("No saved layout")).toBeVisible();
@@ -332,8 +358,15 @@ test("new capture handles denied access, retry and a name conflict", async ({
     Object.assign(window, {
       isTauri: true,
       __TAURI_INTERNALS__: {
+        transformCallback: () => 1,
         invoke: async (command: string, args: { target: { new: string } }) => {
           switch (command) {
+            case "access_connect":
+              return Promise.resolve({
+                config: { keys: { switch: "Ctrl+Alt+K" }, tray: true },
+                failed: [],
+                tray_available: true,
+              });
             case "health":
               return [
                 "macOS",

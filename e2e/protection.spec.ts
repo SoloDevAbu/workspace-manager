@@ -154,7 +154,7 @@ async function setup(page: Page, recovery = false) {
                     items: [
                       {
                         name,
-                        resources: [r],
+                        resources: 1,
                         windows: 2,
                         rules: 1,
                         conflict: id,
@@ -164,6 +164,8 @@ async function setup(page: Page, recovery = false) {
                     ],
                   },
                 };
+              case "Inspect":
+                return [r];
               case "Import":
                 throw "Rejected " + action.choices[0].decision;
               case "Cancel":
@@ -192,7 +194,7 @@ test("version preview, stale confirmation, export and import decisions", async (
   await click("Save point");
   await expect(page.getByText("Design review")).toBeVisible();
   if (process.env.PROTECTION_SCREENSHOT)
-    await page.screenshot({ path: "docs/screenshots/history.png" });
+    await page.screenshot({ path: "docs/screenshots/phase12/history.png" });
   await page.getByLabel("Search history").fill("refactor");
   await expect(page.getByText("Design review")).toHaveCount(0);
   await click("Preview");
@@ -206,9 +208,12 @@ test("version preview, stale confirmation, export and import decisions", async (
   await expect(page).toHaveTitle("Export");
   await click("Open backup…");
   await expect(page.getByText(/Rules import disabled/)).toBeVisible();
+  await expect(page.getByText(/example.invalid/)).toHaveCount(0);
+  await click("Review resources");
+  await expect(page.getByText(/example.invalid/)).toBeVisible();
   await page.getByLabel("Action for Development").selectOption("Replace");
   if (process.env.PROTECTION_SCREENSHOT)
-    await page.screenshot({ path: "docs/screenshots/backup.png" });
+    await page.screenshot({ path: "docs/screenshots/phase12/backup.png" });
   await click("Import selected");
   await click("Confirm");
   await expect(page.getByRole("alert")).toContainText("Rejected Replace");
@@ -224,9 +229,12 @@ test("recovery blocks automation, confirms selection and keeps consent", async (
   await expect(page).toHaveTitle("Blocked");
   await click("Preview checkpoint");
   await page.getByRole("checkbox", { name: /Window 2/ }).check();
+  await expect(
+    page.getByRole("checkbox", { name: "Editor", exact: true }),
+  ).toBeChecked({ indeterminate: true });
   await page.getByLabel("Recovered workspace name").fill("Recovered desk");
   if (process.env.PROTECTION_SCREENSHOT)
-    await page.screenshot({ path: "docs/screenshots/recovery.png" });
+    await page.screenshot({ path: "docs/screenshots/phase12/recovery.png" });
   await click("Save & restore selected");
   await expect(page).toHaveTitle("Blocked");
   await click("Confirm");

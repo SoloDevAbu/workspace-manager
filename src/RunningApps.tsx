@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Search, ChevronDown, AppWindow } from "lucide-react";
+import { Search, ChevronDown, AppWindow } from "./icons";
 import { detectRunning, requestAccessibility } from "./native";
 import {
   filterApps,
@@ -144,7 +144,9 @@ export function Results({ report, pick }: { pick?: PickRows; report: Report }) {
     try {
       await requestAccessibility();
       message(
-        "Review Accessibility in System Settings, then refresh to recheck access.",
+        pick
+          ? "Review Accessibility in System Settings, then cancel and start a new capture."
+          : "Review Accessibility in System Settings, then refresh to recheck access.",
       );
     } catch {
       message(
@@ -158,8 +160,9 @@ export function Results({ report, pick }: { pick?: PickRows; report: Report }) {
         <section className="guidance">
           <strong>Limited access</strong>
           <p>
-            Allow Accessibility to read window titles, minimized windows and
-            fullscreen states. Screen Recording is not needed.
+            Allow Accessibility in System Settings to include window titles,
+            minimized windows and fullscreen states. Screen Recording is not
+            needed.
           </p>
           <button
             disabled={request === "Requesting access…"}
@@ -167,7 +170,9 @@ export function Results({ report, pick }: { pick?: PickRows; report: Report }) {
           >
             Request Accessibility access
           </button>
-          <p aria-live="polite">{request}</p>
+          <p className="app-count" aria-live="polite">
+            {request}
+          </p>
         </section>
       )}
       {!!report.issues.length && (
@@ -175,11 +180,14 @@ export function Results({ report, pick }: { pick?: PickRows; report: Report }) {
           Partial results. {report.issues.map((k) => problems[k]).join(" ")}
         </p>
       )}
-      <div className="displays">
+      <div className="displays" role="group" aria-label="Connected displays">
         {report.displays.map((d, i) => (
           <section key={i}>
             <strong>
-              <AppWindow />
+              <span
+                aria-hidden="true"
+                style={{ aspectRatio: d.bounds.width / d.bounds.height }}
+              />
               Display {i + 1}
               {d.primary ? " · Primary" : ""}
             </strong>
@@ -189,8 +197,11 @@ export function Results({ report, pick }: { pick?: PickRows; report: Report }) {
                 ? "Scale unavailable"
                 : Math.round(d.scale * 100) + "%"}
             </p>
-            <small>Work area · {rect(d.work)}</small>
-            {d.id && <small>ID · {d.id}</small>}
+            <details>
+              <summary>Display details</summary>
+              <small>Work area · {rect(d.work)}</small>
+              {d.id && <small>ID · {d.id}</small>}
+            </details>
           </section>
         ))}
       </div>
@@ -218,7 +229,7 @@ export function Results({ report, pick }: { pick?: PickRows; report: Report }) {
           </select>
         </label>
       </div>
-      <p aria-live="polite">
+      <p className="app-count" aria-live="polite">
         {count(apps.length, "app")} · {count(windows, "window")} ·{" "}
         {count(report.displays.length, "display")}
       </p>
@@ -232,9 +243,21 @@ export function Results({ report, pick }: { pick?: PickRows; report: Report }) {
       ))}
       {!apps.length && (
         <p className="center empty">
-          {!report.apps.length
-            ? "No user applications detected. Refresh after opening an app."
-            : "No matches. Try another search or window state."}
+          {!report.apps.length ? (
+            "No user applications detected. Open an app and try again."
+          ) : (
+            <>
+              No matches. Try another search or window state.
+              <button
+                onClick={() => {
+                  search("");
+                  filter("");
+                }}
+              >
+                Clear filters
+              </button>
+            </>
+          )}
         </p>
       )}
     </>
@@ -292,7 +315,8 @@ export function RunningApps({
       ) : (
         <>
           <p className="caption">
-            Read-only · Refresh to update. Results stay in memory.
+            Refresh to rescan. Only the windows you choose during capture are
+            saved.
           </p>
           {!result ? (
             <p role="status">Checking applications and displays…</p>

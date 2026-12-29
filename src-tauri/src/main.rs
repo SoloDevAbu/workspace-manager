@@ -125,7 +125,11 @@ fn main() {
     if smoke_mode() {
         context.config_mut().identifier.push_str(".probe")
     }
-    access::builder()
+    let builder = access::builder();
+    if let Some(t) = BOOT.get() {
+        println!("AUDIT_BUILDER {}", t.elapsed().as_micros());
+    }
+    builder
         .manage(Store::default())
         .setup(|_| {
             if let Some(t) = BOOT.get() {
@@ -137,6 +141,7 @@ fn main() {
             health,
             protection::protect,
             access::access_connect,
+            access::dismiss_guide,
             automation::automation,
             automation::scheduled_restore,
             access::access_save,
@@ -153,6 +158,7 @@ fn main() {
             detection::cancel_capture,
             detection::save_capture,
             detection::load_layout,
+            detection::layout_previews,
             detection::clear_layout,
             detection::edit_layout,
             access::layout_draft,

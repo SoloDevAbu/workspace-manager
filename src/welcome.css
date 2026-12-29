@@ -1,0 +1,77 @@
+.welcome {
+  container-type: inline-size;
+  max-width: 738px;
+  margin: 16px auto;
+  padding: clamp(16px, 3vw, 28px);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+  text-align: left;
+}
+.welcome header {
+  flex-wrap: wrap;
+}
+.welcome h2 {
+  margin: 0;
+  font-size: 20px;
+  letter-spacing: -0.5px;
+}
+.welcome h3 {
+  font-size: 15px;
+  margin: 0 0 4px;
+}
+.welcome .intro {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 14px 0 24px;
+}
+.intro svg {
+  width: 29%;
+  height: auto;
+}
+.welcome small {
+  display: block;
+  color: var(--muted);
+  font-weight: 400;
+}
+.intro small,
+.intro button,
+.welcome details p {
+  margin-top: 12px;
+}
+.templates {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin: 14px 0 20px;
+}
+.templates button {
+  border: 1px solid var(--line);
+  justify-content: start;
+  text-align: left;
+  gap: 12px;
+  color: var(--ink);
+  padding: 13px;
+  font-weight: 600;
+}
+.templates button:hover {
+  border-color: var(--accent);
+}
+.welcome details {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.welcome summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--accent);
+}
+@container (max-width: 480px) {
+  .templates {
+    grid-template-columns: 1fr;
+  }
+  .intro svg {
+    display: none;
+  }
+}

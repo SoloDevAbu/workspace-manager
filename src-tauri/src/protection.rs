@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use std::{
     path::PathBuf,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, SyncSender},
         Mutex,
     },
@@ -20,11 +20,18 @@ use workspace_manager::{
         archive::{self, Archive, Choice, Summary},
         recovery, Options,
     },
+    platform::{Native, Platform},
     workspace::Result,
 };
 
 const BAD: &str = "Protection unavailable";
 const STALE: &str = "Open the backup again";
+// Dropping a channel does not revoke a scan or encode already in flight.
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+static BACKUP: Mutex<()> = Mutex::new(());
+fn current(id: u64) -> bool {
+    GENERATION.load(Ordering::Acquire) == id
+}
 static STARTED: AtomicBool = AtomicBool::new(false);
 static HOLD: AtomicBool = AtomicBool::new(false);
 static FAILURE: Mutex<Option<&'static str>> = Mutex::new(None);
@@ -56,6 +63,7 @@ pub fn start(app: &AppHandle, db: &mut Connection) -> Result<()> {
 fn configure(app: &AppHandle, db: &Connection) -> Result<()> {
     let opts = Options::read(db)?;
     let mut slot = WORKER.lock().map_err(|_| BAD)?;
+    let generation = GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
     slot.take();
     let interval = (!holding() && opts.recovery && opts.minutes > 0)
         .then(|| Duration::from_secs(u64::from(opts.minutes) * 60));
@@ -64,7 +72,7 @@ fn configure(app: &AppHandle, db: &Connection) -> Result<()> {
         let handle = app.clone();
         std::thread::Builder::new()
             .name("local-protection".into())
-            .spawn(move || worker(handle, rx, interval, opts.backups))
+            .spawn(move || worker(handle, rx, interval, opts.backups, generation))
             .map_err(|_| BAD)?;
         *slot = Some(Worker {
             sender: tx,
@@ -85,6 +93,7 @@ pub fn stop(app: &AppHandle) {
         return;
     }
     if let Ok(mut w) = WORKER.lock() {
+        GENERATION.fetch_add(1, Ordering::AcqRel);
         w.take();
     }
     // Avoid a main-thread wait on a worker awaiting AppKit. A missed clean
@@ -101,12 +110,28 @@ fn database<T>(app: &AppHandle, f: impl FnOnce(&Connection) -> Result<T>) -> Res
     let slot = state.lock().map_err(|_| BAD)?;
     f(slot.as_ref().ok_or(BAD)?)
 }
-fn backup(app: &AppHandle) -> Result<()> {
-    if let Some(job) = database(app, archive::Job::prepare)? {
+fn backup(app: &AppHandle, generation: u64) -> Result<()> {
+    let _guard = BACKUP.lock().map_err(|_| BAD)?;
+    if !current(generation) {
+        return Ok(());
+    }
+    let Some(plan) = database(app, archive::Plan::prepare)? else {
+        return Ok(());
+    };
+    if let Some(job) = plan.encode()? {
+        if !current(generation) {
+            return Ok(());
+        }
         job.publish()?;
         database(app, |db| job.register(db))?;
     }
+    if !current(generation) {
+        return Ok(());
+    }
     for record in database(app, archive::expired)? {
+        if !current(generation) {
+            return Ok(());
+        }
         let id = record.remove()?;
         database(app, |db| {
             db.execute("DELETE FROM local_backups WHERE id=?", [id])
@@ -115,23 +140,41 @@ fn backup(app: &AppHandle) -> Result<()> {
     }
     Ok(())
 }
-fn checkpoint(app: &AppHandle) -> Result<()> {
-    if holding() || !automation::available() || access::occupied(app) || detection::busy() {
+fn checkpoint(app: &AppHandle, generation: u64) -> Result<()> {
+    if !current(generation)
+        || !Native.authorized()
+        || holding()
+        || !automation::available()
+        || access::occupied(app)
+        || detection::busy()
+    {
         return Ok(());
     }
     let report = detection::inspect(app.get_webview_window("main").ok_or(BAD)?)?;
     let image = recovery::project(report)?;
-    if !holding() && automation::available() && !detection::busy() {
-        database(app, |db| recovery::record(db, image))?;
+    if !holding() && automation::available() && !access::occupied(app) && !detection::busy() {
+        database(app, |db| {
+            if current(generation) && Native.authorized() {
+                recovery::record(db, image)
+            } else {
+                Ok(false)
+            }
+        })?;
     }
     Ok(())
 }
-fn worker(app: AppHandle, rx: mpsc::Receiver<()>, interval: Option<Duration>, backups: bool) {
+fn worker(
+    app: AppHandle,
+    rx: mpsc::Receiver<()>,
+    interval: Option<Duration>,
+    backups: bool,
+    generation: u64,
+) {
     timer(rx, interval, backups, |scan| {
         if scan {
-            checkpoint(&app)
+            checkpoint(&app, generation)
         } else {
-            backup(&app)
+            backup(&app, generation)
         }
     })
 }
@@ -181,6 +224,10 @@ pub enum Action {
         ids: Option<Vec<Uuid>>,
     },
     Open,
+    Inspect {
+        token: Uuid,
+        index: usize,
+    },
     Import {
         token: Uuid,
         choices: Vec<Choice>,
@@ -251,7 +298,9 @@ fn overview(db: &Connection) -> Result<Value> {
     )
 }
 fn resume(app: &AppHandle, db: &Connection) -> Result<()> {
-    HOLD.store(false, Ordering::Release);
+    if !HOLD.swap(false, Ordering::AcqRel) {
+        return Ok(());
+    }
     configure(app, db)?;
     automation::reload(app, db)
 }
@@ -272,12 +321,23 @@ fn execute(window: WebviewWindow, action: Action) -> Result<Value> {
     } else {
         None
     };
+    if matches!(action, Folder) {
+        archive::validate_folder(path.as_deref().ok_or(BAD)?)?;
+    }
     if let Export { ids } = action {
-        let bytes = database(app, |db| archive::export(db, ids))?;
-        archive::write(&path.ok_or(BAD)?, &bytes)?;
+        database(app, |db| archive::Batch::collect(db, ids))?.save(&path.ok_or(BAD)?)?;
         return Ok(Value::Null);
     }
+    if let Inspect { token, index } = action {
+        let pending = IMPORT.lock().map_err(|_| BAD)?;
+        let file = pending
+            .as_ref()
+            .filter(|p| p.token == token && p.at.elapsed() < Duration::from_secs(600))
+            .ok_or(STALE)?;
+        return Ok(json!(file.file.resources(index)?));
+    }
     if matches!(action, Open) {
+        IMPORT.lock().map_err(|_| BAD)?.take();
         let file = archive::open(&path.ok_or(BAD)?)?;
         let summary = database(app, |db| file.summary(db))?;
         let token = Uuid::new_v4();
@@ -313,7 +373,7 @@ fn execute(window: WebviewWindow, action: Action) -> Result<Value> {
             if holding()
                 && (!value.recovery || value.minutes == 0 && recovery::state(db)?.active.is_none())
             {
-                recovery::resolve(db, false)?;
+                recovery::resolve(db, false, true)?;
                 resume(app, db)?
             } else {
                 configure(app, db)?
@@ -346,14 +406,14 @@ fn execute(window: WebviewWindow, action: Action) -> Result<Value> {
             selection,
             name,
         } => {
-            let w = recovery::recover(db, key, selection, name)?;
+            let w = recovery::recover(db, key, selection, name, holding())?;
             access::changed(app, db, Some(&w), None);
             resume(app, db)?;
             return Ok(json!(w));
         }
         Resolve { discard } => {
             let tx = db.transaction().map_err(|_| BAD)?;
-            recovery::resolve(&tx, discard)?;
+            recovery::resolve(&tx, discard, holding())?;
             tx.commit().map_err(|_| BAD)?;
             resume(app, db)?;
         }
@@ -380,7 +440,7 @@ fn execute(window: WebviewWindow, action: Action) -> Result<Value> {
             changed();
             return Ok(json!(count));
         }
-        Export { .. } | Open => unreachable!(),
+        Export { .. } | Open | Inspect { .. } => unreachable!(),
     }
     overview(db)
 }

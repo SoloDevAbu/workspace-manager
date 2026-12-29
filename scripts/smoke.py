@@ -28,7 +28,7 @@ finally:
 elapsed = monotonic() - start
 print(f"Launch through navigation and exit: {elapsed:.3f}s")
 if app.returncode != 0 or "WORKSPACE_SMOKE_OK" not in output:
-    raise SystemExit(f"WebView smoke failed (exit {app.returncode}, output {output!r})")
+    raise SystemExit(f"::error::WebView smoke failed (exit {app.returncode})")
 
 startup(output, "Fresh")
 
@@ -57,6 +57,12 @@ def restore_probe(fixture, launch, resources=False, edited=False):
     probe_env = {**env, "WM_RESTORE_FIXTURE": fixture["WM_RESTORE_FIXTURE"]}
     if not launch:
         probe_env["WM_SWITCH_TEST"] = "1"
+        # Exercise a clean import, dirty restart and selective recovery on
+        # the controlled scene. Later relaunch probes use the original DB.
+        recovered = root / "recovered"
+        if not (recovered / "smoke.sqlite").is_file():
+            raise SystemExit("::error::Missing isolated recovery database")
+        probe_env["WM_SMOKE_DIR"] = str(recovered)
     try:
         result = run([*command, "--smoke"], capture_output=True, text=True, env=probe_env, timeout=35)
     except TimeoutExpired as error:
@@ -75,7 +81,7 @@ def restore_probe(fixture, launch, resources=False, edited=False):
         if sys.platform == "darwin":
             wait_marker("mini")
             wait_marker("unmini")
-        print("::notice::Controlled movement, minimization and undo verified")
+        print("::notice::Recovered fixture movement, minimization and undo verified")
     expected = [["1", "1" if launch else "0", "0"], ["1", "0", "0"]]
     if resources:
         expected[0][1] = "1" if sys.platform == "win32" else "0"
@@ -142,6 +148,8 @@ with controlled_windows(sandbox.name) as fixture:
     reopened.check_returncode()
     if fixture and "RECOVERY_FIXTURE_OK" not in markers:
         raise SystemExit("::error::Isolated backup and recovery did not round-trip")
+    if fixture:
+        print("::notice::Controlled backup, clean import and recovery reopen verified")
     if fixture and mode != "limited":
         (root / "move").touch()
         wait_marker("moved")

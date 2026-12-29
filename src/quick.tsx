@@ -1,6 +1,6 @@
 import { createRoot } from "react-dom/client";
 import { useState, useRef, useMemo, useEffect, useLayoutEffect } from "react";
-import { Search, Star } from "lucide-react";
+import { Search, Star } from "./icons";
 import {
   quickAction,
   quickList,
@@ -10,6 +10,7 @@ import {
 } from "./native";
 import { Badge } from "./Badge";
 import "./style.css";
+import "./quick.css";
 
 type Row = { id: string; label: string; item?: Entry; recent?: boolean };
 const commands: Row[] = [
@@ -103,13 +104,13 @@ function Quick() {
     <div
       className="palette"
       onKeyDown={(e) => {
-        if (e.key === "Escape") {
+        if (e.key === "Escape" && !e.nativeEvent.isComposing) {
           e.preventDefault();
           run("dismiss");
         }
       }}
     >
-      <label>
+      <header>
         <Search />
         <input
           type="search"
@@ -119,18 +120,18 @@ function Quick() {
           ref={field}
           aria-controls="results"
           aria-expanded="true"
-          aria-activedescendant={rows[at]?.id}
+          aria-activedescendant={error ? undefined : rows[at]?.id}
           autoComplete="off"
           value={query}
           onChange={(e) => {
+            warn("");
             search(e.target.value);
             select(0);
             scroll(0);
           }}
           onKeyDown={(e) => {
-            if (!rows.length) return;
-            if (e.key === "Enter" && !e.repeat && !e.nativeEvent.isComposing)
-              run(rows[at].id);
+            if (error || !rows.length || e.nativeEvent.isComposing) return;
+            if (e.key === "Enter" && !e.repeat) run(rows[at].id);
             if (["ArrowUp", "ArrowDown"].includes(e.key)) {
               e.preventDefault();
               select(
@@ -140,8 +141,10 @@ function Quick() {
             }
           }}
         />
-        <button onClick={() => run("dismiss")}>Esc</button>
-      </label>
+        <button title="Dismiss" onClick={() => run("dismiss")}>
+          Esc
+        </button>
+      </header>
       <div
         onScroll={(e) =>
           scroll(
@@ -155,63 +158,63 @@ function Quick() {
         id="results"
         aria-label="Results"
       >
-        {error ||
-          (!data ? (
-            "Loading…"
-          ) : !rows.length ? (
-            "No matching workspaces or commands"
-          ) : (
-            <div
-              style={{ position: "relative", height: rowHeight * rows.length }}
-            >
-              {visible.map((i) => {
-                const { id, item, label, recent } = rows[i];
-                return (
-                  <div
-                    role="option"
-                    style={{
-                      position: "absolute",
-                      width: "100%",
-                      height: rowHeight,
-                      top: rowHeight * i,
-                    }}
-                    id={id}
-                    key={id}
-                    aria-posinset={i + 1}
-                    aria-setsize={rows.length}
-                    aria-selected={at === i}
-                    ref={at === i ? active : null}
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => run(id)}
-                  >
-                    {item ? (
-                      <Badge item={item} />
-                    ) : (
-                      <span className="badge">↗</span>
-                    )}
-                    <b>{label}</b>
-                    {id === item?.id && item.favorite && (
-                      <Star aria-label="Favorite" />
-                    )}
-                    {data?.session?.active === id ? (
-                      <small>
-                        {data.session.partial ? "Partial" : "Active"}
-                      </small>
-                    ) : (
-                      recent && <small>Recent</small>
-                    )}
-                    {data.keys[id] && <kbd>{data.keys[id]}</kbd>}
-                  </div>
-                );
-              })}
-            </div>
-          ))}
+        {error || !rows.length ? (
+          <p role="status">
+            {error ||
+              (data ? "No matching workspaces or commands" : "Loading…")}
+          </p>
+        ) : (
+          <div
+            style={{ position: "relative", height: rowHeight * rows.length }}
+          >
+            {visible.map((i) => {
+              const { id, item, label, recent } = rows[i];
+              return (
+                <div
+                  role="option"
+                  style={{
+                    position: "absolute",
+                    width: "100%",
+                    height: rowHeight,
+                    top: rowHeight * i,
+                  }}
+                  id={id}
+                  key={id}
+                  aria-posinset={i + 1}
+                  aria-setsize={rows.length}
+                  aria-selected={at === i}
+                  ref={at === i ? active : null}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => run(id)}
+                >
+                  {item ? (
+                    <Badge item={item} />
+                  ) : (
+                    <span className="badge">↗</span>
+                  )}
+                  <b title={label}>{label}</b>
+                  {id === item?.id && item.favorite && (
+                    <Star aria-label="Favorite" />
+                  )}
+                  {data?.session?.active === id ? (
+                    <small>{data.session.partial ? "Partial" : "Active"}</small>
+                  ) : (
+                    recent && <small>Recent</small>
+                  )}
+                  {data?.keys[id] && <kbd>{data.keys[id]}</kbd>}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
       <footer>
-        <span>↑ ↓ &nbsp; Navigate</span>
         <span>
-          ↵ &nbsp;{" "}
-          {rows[at]?.id === rows[at]?.item?.id && rows.length
+          <kbd>↑</kbd> <kbd>↓</kbd> Navigate
+        </span>
+        <span>
+          <kbd>↵</kbd>{" "}
+          {rows[at]?.item && rows[at].id === rows[at].item.id
             ? "Restore"
             : "Select"}
         </span>

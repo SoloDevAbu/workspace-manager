@@ -38,11 +38,7 @@ pub struct Resource {
     pub directory: String,
 }
 fn clean(s: &str) -> bool {
-    s.len() <= 4096
-        && s.trim() == s
-        && !s
-            .chars()
-            .any(|c| c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
+    s.len() <= 4096 && s.trim() == s && !s.chars().any(platform::obscures_target)
 }
 fn local(s: &str, windows: bool) -> bool {
     if !clean(s) || s.starts_with("//") || s.split(['/', '\\']).any(|p| matches!(p, "." | "..")) {

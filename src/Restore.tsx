@@ -8,11 +8,15 @@ import {
   type Mapping,
 } from "./native";
 import { count } from "./model";
+import { Play } from "./icons";
 import type { Workspace } from "./model";
 
-export const Switched = createContext((view: Outcome["session"]) => {
-  void view;
-});
+export const Switched = createContext(
+  (view: Outcome["session"], recent?: boolean) => {
+    void view;
+    void recent;
+  },
+);
 export function Restore({
   ticket,
   undo,
@@ -54,7 +58,11 @@ export function Restore({
             undo,
           );
       set(next);
-      if (next.session && !next.review) switched(next.session);
+      if (next.session && !next.review)
+        switched(
+          next.session,
+          !undo && !!(next.activated || next.restored || next.launched),
+        );
       if (ticket && !next.confirm && !next.failed) automatic?.();
     } catch (e) {
       warn(typeof e === "string" ? e : "Restore failed");
@@ -78,6 +86,7 @@ export function Restore({
     <>
       {!automatic && (
         <button type="button" className="primary" onClick={() => run()}>
+          <Play />
           Restore
         </button>
       )}
@@ -121,17 +130,28 @@ export function Restore({
           </p>
           {result && (
             <>
-              {!result.review && (
+              {result.review ? (
+                <p>
+                  Check these destinations. Nothing in this list opens until you
+                  approve.
+                </p>
+              ) : (
                 <strong>
                   {count(result.restored, "window")} verified ·{" "}
                   {count(result.launched, "app")} launched
                 </strong>
               )}
-              <section className="guidance">
-                {result.rows.map((row, i) => (
-                  <p key={i}>{row}</p>
-                ))}
-              </section>
+              {result.rows.length > 0 && (
+                <section
+                  className="guidance"
+                  tabIndex={0}
+                  aria-label={result.review ? "Launch order" : "Results"}
+                >
+                  {result.rows.map((row, i) => (
+                    <p key={i}>{row}</p>
+                  ))}
+                </section>
+              )}
               {result.confirm && !result.review && (
                 <p>
                   Open the listed missing apps without arguments? Documents and
@@ -141,7 +161,16 @@ export function Restore({
             </>
           )}
           <footer>
-            <button type="button" disabled={!done && stopping} onClick={close}>
+            <button
+              type="button"
+              className={
+                done && !error && !result?.failed && !result?.review
+                  ? "primary"
+                  : undefined
+              }
+              disabled={!done && stopping}
+              onClick={close}
+            >
               {done ? "Done" : "Cancel"}
             </button>
             {(result?.review ||

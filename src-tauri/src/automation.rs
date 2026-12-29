@@ -559,9 +559,7 @@ pub async fn scheduled_restore(window: WebviewWindow, run: Uuid) -> Result<Outco
     }.await;
     let status = match &result {
         Err(_) => "Failed or cancelled",
-        Ok(o) if o.confirm.is_some() => "Needs approval",
-        Ok(o) if o.failed > 0 => "Incomplete",
-        Ok(_) => "Completed",
+        Ok(o) => review_status(o.confirm, o.failed),
     };
     {
         let mut e = ENGINE.lock().map_err(|_| BAD)?;
@@ -580,25 +578,32 @@ pub async fn scheduled_restore(window: WebviewWindow, run: Uuid) -> Result<Outco
     result
 }
 
-// Follow a user-approved continuation for the status label only. The
-// restoration module independently consumes and validates the real approval.
-pub async fn approved(window: &WebviewWindow, token: Uuid, out: &Outcome) {
-    let request = {
-        let mut e = ENGINE.lock().unwrap();
-        let Some((_, request)) = e.review.filter(|(key, _)| *key == token) else {
-            return;
-        };
-        e.review = out.confirm.map(|next| (next, request));
-        request
-    };
-    let status = if out.confirm.is_some() {
+fn review_status(next: Option<Uuid>, failed: usize) -> &'static str {
+    if next.is_some() {
         "Needs approval"
-    } else if out.failed > 0 {
+    } else if failed > 0 {
         "Incomplete"
     } else {
         "Completed"
-    };
-    let _ = automation_status(window.clone(), request, status).await;
+    }
+}
+
+impl Engine {
+    fn follow_review(&mut self, token: Uuid, next: Option<Uuid>) -> Option<Offer> {
+        let (_, request) = self.review.filter(|(key, _)| *key == token)?;
+        self.review = next.map(|id| (id, request));
+        Some(request)
+    }
+}
+
+// Only scalar status data crosses this await. Outcome can own native macOS
+// Accessibility references which cannot be shared between threads. Restoration
+// independently consumes and validates the real approval.
+pub async fn approved(window: &WebviewWindow, token: Uuid, next: Option<Uuid>, failed: usize) {
+    let request = ENGINE.lock().unwrap().follow_review(token, next);
+    if let Some(request) = request {
+        let _ = automation_status(window.clone(), request, review_status(next, failed)).await;
+    }
 }
 
 fn wait(rx: &mpsc::Receiver<i32>, until: Option<Instant>) -> Option<i32> {
@@ -702,6 +707,27 @@ mod tests {
             },
         )
     }
+    #[test]
+    fn review_continuations_are_single_use_and_keep_the_original_rule() {
+        let (db, mut e) = fixture(&[Startup]);
+        let events = Events {
+            startup: true,
+            ..Default::default()
+        };
+        let (offer, _) = e.claim(&db, &events, true).unwrap().unwrap();
+        let first = Uuid::new_v4();
+        let next = Uuid::new_v4();
+        e.review = Some((first, offer));
+        assert!(e.follow_review(next, None).is_none());
+        assert_eq!(e.follow_review(first, Some(next)).unwrap().rule, offer.rule);
+        assert!(e.follow_review(first, None).is_none());
+        assert_eq!(e.follow_review(next, None).unwrap().rule, offer.rule);
+        assert!(e.review.is_none());
+        assert_eq!(review_status(Some(next), 1), "Needs approval");
+        assert_eq!(review_status(None, 1), "Incomplete");
+        assert_eq!(review_status(None, 0), "Completed");
+    }
+
     #[test]
     fn recovery_holds_rules_and_consumes_login_and_startup() {
         let (db, mut e) = fixture(&[Startup, Login, Wake]);

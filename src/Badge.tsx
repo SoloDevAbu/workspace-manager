@@ -5,7 +5,7 @@ import {
   Folder,
   Music,
   Palette,
-} from "lucide-react";
+} from "./icons";
 import type { Draft } from "./model";
 export const symbols = {
   Folder,
