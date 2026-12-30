@@ -19,7 +19,7 @@ Run `pnpm tauri bundle --debug --bundles nsis --ci` on Windows or substitute dmg
 
 ## CI policy
 
-PRs to main and main pushes trigger validation except documentation-only changes. Manual dispatch forces a run. New commits cancel superseded PR jobs. One Ubuntu job validates the frontend and shares dist. Standard Windows and macOS runners cache Rust dependencies and use only the pinned Tauri CLI for bundling. They reuse the debug build for smoke and packaging. Web and debug artifacts expire after one day.
+PRs to main and main pushes trigger validation except ordinary documentation-only changes. Packaged notices and the dependency inventory trigger validation. Manual dispatch forces a run. New commits cancel superseded PR jobs. One Ubuntu job validates the frontend and shares dist. Standard Windows and macOS runners cache Rust dependencies and use only the pinned Tauri CLI for bundling. They reuse the debug build for smoke and packaging. Web and debug artifacts expire after one day.
 
 After both targets pass, a seven-day PR marker records the tested Git tree. Main runs skip heavy work only on a matching marker from a successful PR workflow. Missing evidence, API failures and changed trees trigger validation. A lightweight push job is necessary to check this. No signing, deployment or release workflow runs. Keep future production publishing separate.
 
@@ -173,3 +173,19 @@ DETECTION_SCREENSHOT=1 CAPTURE_SCREENSHOT=1 pnpm e2e --grep-invert 'Editor bench
 ```
 
 Inspect the light and dark grid, compact list, narrow navigation, focus rings, guide, selection counts and approval wording. Keep the before images pinned to Phase 11.1. Browser fixtures simulate native commands. Check high contrast, screen readers, actual platform fonts, tray focus, permission prompts and fractional scaling on target hardware separately.
+
+## Unpublished candidate checks
+
+See the [candidate checklist](release-candidate.md). Run `python3 scripts/candidate.py` offline for configuration, policy, versions, reviewed lockfiles and notice coverage. Notice and inventory changes now trigger validation even under docs. Normal PRs still use the existing shared frontend build, native matrix, verified debug installers and exact-tree reuse.
+
+For a disposable hosted run, select the Validate workflow and enable **candidate** on the reviewed branch. This additionally builds optimized installers from the existing web output and verifies them on each target before the debug smoke uses the profile. The candidate step collects failures independently so the existing debug checks can continue. Failure still fails the job. Expect some cache warming during this optional run. Use ordinary validation for comparable cold starts. The optimized package stays on the ephemeral machine. Existing debug artifacts retain the one-day policy.
+
+For Linux development only, with a current dist and the cloud toolchain, run the following from the checkout root.
+
+```sh
+source scripts/linux-env.sh
+pnpm tauri build --config scripts/prebuilt.json --no-bundle --ci -- --locked --offline
+bash scripts/cloud-smoke.sh --candidate
+```
+
+The optimized smoke uses a disposable profile. It checks notice copies, runs with the debug flag, waits for a fresh migrated database with no workspaces, verifies integrity and checks the app stays alive without creating a smoke fixture. This is an initialization check. The debug WebView test separately exercises interaction, restart and navigation.

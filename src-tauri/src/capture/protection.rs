@@ -187,6 +187,7 @@ impl Image {
 struct Version {
     data: Draft,
     image: Option<Image>,
+    #[serde(deserialize_with = "bounded::<_, _, 500>")]
     resources: Vec<Resource>,
 }
 // Copy bounded raw rows under the store lock. Decoding, validation and

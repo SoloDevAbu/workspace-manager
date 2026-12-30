@@ -28,6 +28,7 @@ struct Envelope {
 struct Entry {
     id: Uuid,
     version: Version,
+    #[serde(deserialize_with = "bounded::<_, _, 1000>")]
     rules: Vec<Spec>,
 }
 #[derive(Serialize, Deserialize)]
@@ -41,6 +42,7 @@ struct Settings {
 #[serde(deny_unknown_fields)]
 pub struct Archive {
     os: String,
+    #[serde(deserialize_with = "bounded::<_, _, 5000>")]
     entries: Vec<Entry>,
     settings: Option<Settings>,
 }
@@ -112,7 +114,8 @@ impl Batch {
         // file when only the randomized serialization order changed.
         // Canonicalize one workspace at a time. Preserve v1 ordering and
         // avoid keeping a second complete archive as a JSON tree.
-        let mut payload = String::from(r#"{"entries":["#);
+        let mut out = Encoder::new();
+        out.append(r#"{"entries":["#)?;
         for (i, e) in data.entries.into_iter().enumerate() {
             let mut entry = serde_json::to_value(e).map_err(|_| BAD)?;
             entry.sort_all_objects();
@@ -123,30 +126,57 @@ impl Batch {
                 issues.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
             }
             if i > 0 {
-                payload.push(',')
+                out.append(",")?
             }
-            payload.push_str(&json(&entry)?);
-            if payload.len() > MAX {
-                return Err(LARGE);
-            }
+            out.append(&json(&entry)?)?;
         }
         let mut settings = serde_json::to_value(data.settings).map_err(|_| BAD)?;
         settings.sort_all_objects();
-        payload.push_str(&format!(
+        out.append(&format!(
             r#"],"os":{},"settings":{}}}"#,
             json(&data.os)?,
             json(&settings)?
-        ));
-        let encoded = json(&Envelope {
-            format: "workspace-manager".into(),
-            version: 1,
-            sha256: fingerprint(&payload),
-            payload,
-        })?;
-        if encoded.len() > MAX {
+        ))?;
+        Ok(out.finish())
+    }
+}
+
+// Format 1 stores a JSON *string* inside JSON. Escape one canonical entry at a
+// time, hashing the unescaped bytes. Reserve the fixed-size digest slot so we
+// never hold a second complete payload or grow past the on-disk limit.
+struct Encoder {
+    bytes: Vec<u8>,
+    hash: sha2::Sha256,
+}
+impl Encoder {
+    const HEAD: &'static [u8] = br#"{"format":"workspace-manager","version":1,"sha256":""#;
+    fn new() -> Self {
+        let mut bytes = Self::HEAD.to_vec();
+        bytes.resize(bytes.len() + 64, b'0');
+        bytes.extend_from_slice(br#"","payload":""#);
+        Self {
+            bytes,
+            hash: Default::default(),
+        }
+    }
+    fn append(&mut self, part: &str) -> Result<()> {
+        use sha2::Digest;
+        let escaped = json(&part)?;
+        // Strip the two outer quotes, leaving room for the closing quote and brace.
+        if self.bytes.len() + escaped.len() > MAX {
             return Err(LARGE);
         }
-        Ok(encoded.into_bytes())
+        self.hash.update(part.as_bytes());
+        self.bytes
+            .extend_from_slice(&escaped.as_bytes()[1..escaped.len() - 1]);
+        Ok(())
+    }
+    fn finish(mut self) -> Vec<u8> {
+        use sha2::Digest;
+        let digest = crate::platform::hex_digest(&self.hash.finalize());
+        self.bytes[Self::HEAD.len()..Self::HEAD.len() + 64].copy_from_slice(digest.as_bytes());
+        self.bytes.extend_from_slice(br#""}"#);
+        self.bytes
     }
 }
 
@@ -183,6 +213,9 @@ pub struct Choice {
 }
 impl Archive {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
+        Self::unpack(Self::envelope(bytes)?)
+    }
+    fn envelope(bytes: &[u8]) -> Result<Envelope> {
         if bytes.len() > MAX {
             return Err(LARGE);
         }
@@ -193,7 +226,11 @@ impl Archive {
         {
             return Err("Unsupported or damaged backup");
         }
+        Ok(env)
+    }
+    fn unpack(env: Envelope) -> Result<Self> {
         let a: Self = decode(&env.payload)?;
+        drop(env);
         a.validate()?;
         Ok(a)
     }
@@ -484,7 +521,9 @@ pub fn open(path: &Path) -> Result<Archive> {
     f.take(MAX as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| IO)?;
-    Archive::parse(&bytes)
+    let env = Archive::envelope(&bytes)?;
+    drop(bytes);
+    Archive::unpack(env)
 }
 #[cfg(test)]
 pub fn write(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -506,6 +545,12 @@ pub(super) fn publish_with(
     file.as_file().sync_all().map_err(|_| IO)?;
     file.persist_noclobber(path)
         .map_err(|_| "Choose an unused backup filename")?;
+    // Flush the new directory entry before advancing retention. A failure
+    // here leaves a complete, unregistered copy and the old backups intact.
+    #[cfg(unix)]
+    fs::File::open(path.parent().ok_or(IO)?)
+        .and_then(|dir| dir.sync_all())
+        .map_err(|_| IO)?;
     Ok(())
 }
 
@@ -597,13 +642,34 @@ fn matches_digest(path: &Path, digest: &str) -> Result<bool> {
     Ok(file.limit() > 0 && crate::platform::hex_digest(&hash.finalize()) == digest)
 }
 impl Job {
-    pub fn publish(&self) -> Result<()> {
+    pub fn publish(self) -> Result<Published> {
         validate_folder(&self.folder)?;
-        publish(
-            &self.folder.join(format!("Workspace-{}.wmb", self.id)),
-            &self.bytes,
-        )
+        let path = self.folder.join(format!("Workspace-{}.wmb", self.id));
+        publish(&path, &self.bytes)?;
+        let size = self.bytes.len();
+        drop(self.bytes);
+        if !matches_digest(&path, &self.digest)? {
+            return Err(IO);
+        }
+        Ok(Published {
+            folder: self.folder,
+            id: self.id,
+            stamp: self.stamp,
+            size,
+            digest: self.digest,
+        })
     }
+}
+// Only a successful publication and read-back can produce a registration.
+// Keep file I/O and the large buffer outside the SQLite mutex.
+pub struct Published {
+    folder: PathBuf,
+    id: Uuid,
+    stamp: i64,
+    size: usize,
+    digest: String,
+}
+impl Published {
     pub fn register(self, db: &Connection) -> Result<()> {
         db.execute(
             "INSERT INTO local_backups VALUES(?,?,?,?,?)",
@@ -611,7 +677,7 @@ impl Job {
                 self.id.to_string(),
                 self.stamp,
                 self.folder.to_str().ok_or(IO)?,
-                self.bytes.len(),
+                self.size,
                 self.digest
             ],
         )

@@ -47,6 +47,35 @@ struct Pending {
     file: Archive,
     summary: Summary,
 }
+fn take_preview(slot: &mut Option<Pending>, token: Uuid) -> Result<Pending> {
+    if slot
+        .as_ref()
+        .is_some_and(|p| p.at.elapsed() >= Duration::from_secs(600))
+    {
+        slot.take();
+    }
+    slot.take_if(|p| p.token == token).ok_or(STALE)
+}
+
+#[test]
+fn stale_import_cannot_consume_another_preview() {
+    let db = workspace_manager::database::initialize(":memory:".as_ref()).unwrap();
+    let file = Archive::parse(&archive::export(&db, None).unwrap()).unwrap();
+    let token = Uuid::new_v4();
+    let mut slot = Some(Pending {
+        summary: file.summary(&db).unwrap(),
+        token,
+        at: Instant::now(),
+        file,
+    });
+    assert!(take_preview(&mut slot, Uuid::new_v4()).is_err());
+    let mut entry = take_preview(&mut slot, token).unwrap();
+    assert!(take_preview(&mut slot, token).is_err());
+    entry.at -= Duration::from_secs(601);
+    slot = Some(entry);
+    assert!(take_preview(&mut slot, token).is_err());
+    assert!(slot.is_none());
+}
 pub fn holding() -> bool {
     HOLD.load(Ordering::Acquire)
 }
@@ -122,7 +151,10 @@ fn backup(app: &AppHandle, generation: u64) -> Result<()> {
         if !current(generation) {
             return Ok(());
         }
-        job.publish()?;
+        let job = job.publish()?;
+        if !current(generation) {
+            return Ok(());
+        }
         database(app, |db| job.register(db))?;
     }
     if !current(generation) {
@@ -324,6 +356,17 @@ fn execute(window: WebviewWindow, action: Action) -> Result<Value> {
     if matches!(action, Folder) {
         archive::validate_folder(path.as_deref().ok_or(BAD)?)?;
     }
+    // Acquire only after the native picker returns and before any database lock.
+    // Two near-limit archives should never be encoded/decoded concurrently.
+    let _archive_guard = if matches!(action, Export { .. } | Open | Import { .. }) {
+        Some(
+            BACKUP
+                .try_lock()
+                .map_err(|_| "Backup in progress. Try again shortly.")?,
+        )
+    } else {
+        None
+    };
     if let Export { ids } = action {
         database(app, |db| archive::Batch::collect(db, ids))?.save(&path.ok_or(BAD)?)?;
         return Ok(Value::Null);
@@ -429,12 +472,7 @@ fn execute(window: WebviewWindow, action: Action) -> Result<Value> {
             choices,
             settings,
         } => {
-            let p = IMPORT
-                .lock()
-                .map_err(|_| BAD)?
-                .take()
-                .filter(|p| p.token == token && p.at.elapsed() < Duration::from_secs(600))
-                .ok_or(STALE)?;
+            let p = take_preview(&mut *IMPORT.lock().map_err(|_| BAD)?, token)?;
             let count = p.file.import(db, &p.summary, choices, settings)?;
             automation::reload(app, db)?;
             changed();

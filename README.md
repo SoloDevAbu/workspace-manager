@@ -2,6 +2,8 @@
 
 Workspace Manager is a local-first desktop app for Windows x64 and Apple Silicon Macs, including M1. Capture a desktop, configure resources and restore the arrangement from the dashboard or quick switcher.
 
+The [unpublished candidate checklist](docs/release-candidate.md) covers runtime requirements, verification and outstanding release blockers.
+
 On first launch, choose an editable starter, capture a layout or skip the guide. Reopen it under **Settings → Getting started**. See the [visual walkthrough](docs/phase-12.md).
 
 Manage local workspace records from All Workspaces. Create a workspace, choose its icon and color, and give it an optional description. Click a card to see details, use the star to toggle a favorite, or open the actions menu to edit, duplicate or delete. Keyboard users can tab to actions and use Enter and Escape.

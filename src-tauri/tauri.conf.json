@@ -17,19 +17,41 @@
         "width": 1040,
         "height": 700,
         "minWidth": 400,
-        "minHeight": 520
+        "minHeight": 520,
+        "dragDropEnabled": false
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'",
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'; media-src 'none'",
       "capabilities": [
-        { "identifier": "main-local", "windows": ["main"], "permissions": [] }
+        {
+          "identifier": "main-local",
+          "windows": ["main"],
+          "permissions": []
+        }
       ]
     }
   },
   "bundle": {
     "active": true,
     "targets": ["nsis", "dmg"],
-    "icon": ["icons/icon.png", "icons/icon.ico", "icons/icon.icns"]
+    "icon": ["icons/icon.png", "icons/icon.ico", "icons/icon.icns"],
+    "windows": {
+      "allowDowngrades": false,
+      "minimumWebview2Version": "123.0.2420.53",
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "14.5",
+      "bundleVersion": "1"
+    },
+    "shortDescription": "Capture and restore local desktop workspaces.",
+    "category": "Productivity",
+    "resources": {
+      "../docs/native-notices.txt": "notices/native.txt",
+      "../docs/frontend-notices.txt": "notices/frontend.txt"
+    }
   }
 }

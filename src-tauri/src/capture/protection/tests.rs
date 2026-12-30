@@ -224,6 +224,25 @@ fn mutate(bytes: &[u8], change: impl FnOnce(&mut serde_json::Value)) -> Vec<u8> 
     json(&env).unwrap().into_bytes()
 }
 #[test]
+fn resource_count_is_bounded_during_decoding() {
+    let mut db = db();
+    let id = create(&mut db, "Boundary");
+    resources::save(&mut db, id, &[web(1)]).unwrap();
+    let bytes = archive::export(&db, Some(vec![id])).unwrap();
+    for count in [500, 501] {
+        let file = mutate(&bytes, |body| {
+            let list = &mut body["entries"][0]["version"]["resources"];
+            *list = serde_json::Value::Array(vec![list[0].clone(); count]);
+        });
+        let env: serde_json::Value = serde_json::from_slice(&file).unwrap();
+        // Check the decoder directly, before semantic validation or import.
+        let decoded = serde_json::from_str::<Archive>(env["payload"].as_str().unwrap());
+        assert_eq!(decoded.is_ok(), count == 500);
+    }
+    assert_eq!(resources::read(&db, id).unwrap(), [web(1)]);
+}
+
+#[test]
 fn malformed_references_checksum_and_cross_platform_paths() {
     let mut db = db();
     let id = create(&mut db, "Desk");
@@ -306,7 +325,7 @@ fn atomic_files_and_managed_retention() {
             .encode()
             .unwrap()
             .unwrap();
-        job.publish().unwrap();
+        let job = job.publish().unwrap();
         job.register(&db).unwrap();
         assert!(archive::Plan::prepare(&db)
             .unwrap()
@@ -453,7 +472,7 @@ fn interrupted_publication_and_registration_keep_prior_files() {
     assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
     let prepare = |db: &Connection| archive::Plan::prepare(db).unwrap().unwrap().encode();
     let first = prepare(&db).unwrap().unwrap();
-    first.publish().unwrap();
+    let first = first.publish().unwrap();
     first.register(&db).unwrap();
     let key: String = db
         .query_row("SELECT id FROM local_backups", [], |r| r.get(0))
@@ -462,7 +481,7 @@ fn interrupted_publication_and_registration_keep_prior_files() {
     assert_eq!(fs::read(&path).unwrap(), bytes);
     resources::save(&mut db, id, &[web(1)]).unwrap();
     let second = prepare(&db).unwrap().unwrap();
-    second.publish().unwrap();
+    let second = second.publish().unwrap();
     db.execute_batch(
         "CREATE TRIGGER stop BEFORE INSERT ON local_backups BEGIN SELECT RAISE(ABORT,'full'); END;",
     )
@@ -475,7 +494,7 @@ fn interrupted_publication_and_registration_keep_prior_files() {
     fs::write(&path, b"unrelated").unwrap();
     // A matching manifest is insufficient if the newest file has changed.
     let repair = prepare(&db).unwrap().unwrap();
-    repair.publish().unwrap();
+    let repair = repair.publish().unwrap();
     repair.register(&db).unwrap();
     let expired = || archive::expired(&db).unwrap().pop().unwrap();
     assert!(expired().remove().is_err());
@@ -578,4 +597,29 @@ fn import_cannot_shorten_existing_retention_or_expand_preview() {
     file.import(&mut dest, &summary, vec![choice(Copy)], true)
         .unwrap();
     assert!(Options::read(&dest).unwrap() == Options::default());
+}
+
+#[test]
+fn canonical_stream_preserves_v1_bytes_and_escapes() {
+    let mut source = db();
+    let owner = create(&mut source, "Layout \"A\" 🗂");
+    resources::save(&mut source, owner, &[web(1)]).unwrap();
+    create(&mut source, "Second");
+    for ids in [None, Some(vec![owner])] {
+        let bytes = archive::export(&source, ids).unwrap();
+        let data = Archive::parse(&bytes).unwrap();
+        let mut canonical = serde_json::to_value(data).unwrap();
+        canonical.sort_all_objects();
+        let payload = json(&canonical).unwrap();
+        let expected = format!(
+            r#"{{"format":"workspace-manager","version":1,"sha256":"{}","payload":{}}}"#,
+            fingerprint(&payload),
+            json(&payload).unwrap()
+        );
+        assert_eq!(bytes, expected.into_bytes());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("roundtrip.wmb");
+        archive::write(&path, &bytes).unwrap();
+        assert!(archive::open(&path).is_ok());
+    }
 }

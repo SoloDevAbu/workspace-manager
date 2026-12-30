@@ -1,6 +1,6 @@
 # Development
 
-Use Node 24 and pnpm 11.25.0 (`npm install -g pnpm@11.25.0`), stable Rust via rustup with rustfmt and Clippy, and Git. Follow [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). Windows x64 needs the MSVC C++ build tools, Windows SDK and WebView2. Apple Silicon needs Xcode command line tools and native ARM64 Rust. Confirm the host with `rustc -vV`.
+Use Node 24 and pnpm 11.25.0 (`npm install -g pnpm@11.25.0`), stable Rust via rustup with rustfmt and Clippy, and Git. Follow [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). Windows x64 needs the MSVC C++ build tools, Windows SDK and WebView2. Apple Silicon needs Xcode command line tools and native ARM64 Rust. For candidate validation use Python 3.11+ and the [target WebView and OS versions](release-candidate.md). Confirm the host with `rustc -vV`.
 
 Run from the checkout root.
 

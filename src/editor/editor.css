@@ -383,6 +383,11 @@
   outline: 2px solid currentColor;
   outline-offset: -1px;
 }
+/* Only one editable tile has resize handles. Prepare its compositor layer
+   before pointerdown so the first drag need not repaint a dense scene. */
+.tile.chosen:has(> b) {
+  will-change: transform;
+}
 .tile b {
   position: absolute;
   top: 50%;

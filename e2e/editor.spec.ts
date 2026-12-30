@@ -282,7 +282,19 @@ test("stacked layers stay selectable and desktop actions respect a dirty draft",
   const modal = editor(page);
   await expect(modal.locator(".layers [data-id]")).toHaveCount(50);
   await expect(modal.locator(".tile")).toHaveCount(7);
+  const promoted = () =>
+    modal
+      .locator(".tile")
+      .evaluateAll(
+        (nodes) =>
+          nodes.filter((n) => getComputedStyle(n).willChange === "transform")
+            .length,
+      );
+  expect(await promoted()).toBe(1);
+  await modal.locator("[data-id=w12]").click({ modifiers: ["Shift"] });
+  expect(await promoted()).toBe(0);
   await modal.locator("[data-id=w12]").click();
+  expect(await promoted()).toBe(1);
   await expect(modal.locator("[data-box=w12]")).toHaveClass(/chosen/);
   await modal.locator(".board").press("ArrowRight");
   await page.evaluate(() => {

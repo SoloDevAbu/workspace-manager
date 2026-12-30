@@ -2,12 +2,16 @@ name: Validate
 on:
   pull_request:
     branches: [main]
-    paths-ignore: ['docs/**', '*.md']
+    paths: ['**', '!docs/**', '!*.md', 'docs/*-notices.txt', 'docs/dependency-inventory.tsv']
   push:
     branches: [main]
-    paths-ignore: ['docs/**', '*.md']
+    paths: ['**', '!docs/**', '!*.md', 'docs/*-notices.txt', 'docs/dependency-inventory.tsv']
   workflow_dispatch:
     inputs:
+      candidate:
+        description: Exercise optimized packages in disposable VMs without uploading them
+        type: boolean
+        default: false
       soak:
         description: Run 50 editor cycles and ten minutes of hidden tray sampling
         type: boolean
@@ -80,6 +84,7 @@ jobs:
           pnpm test
           pnpm build
           pnpm budget
+          python3 scripts/candidate.py
           pnpm exec playwright install --with-deps --only-shell chromium
           if [[ "${{ inputs.soak }}" == true ]]; then export EDITOR_SOAK=50; fi
           pnpm e2e
@@ -149,6 +154,19 @@ jobs:
       - name: Build desktop
         working-directory: src-tauri
         run: cargo build --locked --features tauri/custom-protocol
+      # The candidate must start with an unused profile. The subsequent debug
+      # smoke still runs independently and its installers retain the full round trip.
+      - name: Build and inspect local-only optimized candidate
+        id: candidate
+        continue-on-error: true
+        if: github.event_name == 'workflow_dispatch' && inputs.candidate
+        run: |
+          version=$(node -p "require('./package.json').devDependencies['@tauri-apps/cli']")
+          npm exec --yes --package="@tauri-apps/cli@$version" -- tauri build --config scripts/prebuilt.json --bundles ${{ matrix.format }} --ci -- --locked || {
+            echo "::error::Optimized Tauri package build failed"
+            exit 1
+          }
+          python scripts/candidate.py --verify-package
       - run: python scripts/smoke.py
         env:
           WM_TRAY_SOAK_SECONDS: ${{ needs.web.outputs.soak }}
@@ -193,6 +211,9 @@ jobs:
           lipo "$RUNNER_TEMP/image/"*.app/Contents/MacOS/workspace-manager -verify_arch arm64
       - if: runner.os == 'Windows'
         run: python scripts/verify-windows.py
+      - name: Require successful candidate validation when requested
+        if: always() && steps.candidate.outcome == 'failure'
+        run: exit 1
   validated:
     needs: [web, desktop]
     if: github.event_name == 'pull_request'

@@ -266,3 +266,32 @@ Under the old accounting, final base would be **99,449 / 94,000**. Giving the gu
 One Linux debug WebKit smoke under Xvfb launched through navigation and exit in 3.002 s. Fresh builder, cumulative first window, cumulative health, SQLite, records and React were 14.43 / 553.04 / 2,207.97 / 1.60 / 0.14 / 184 ms. Idle host 107.0 MiB at 0.3% CPU and children 151.37 MiB, versus Phase 11.1 medians of 107.5 and 153.01 MiB. Elapsed startup exceeded the earlier 1.232 s median. Most elapsed time preceded the health call. Smoke opens the ordinary dashboard without the guide. This single sample establishes neither a startup trend nor long-term stability.
 
 Two Chromium workers with concurrent Rust validation measured 873.8 ms to the first 48 of 1,000 workspaces, 24.4 ms to the filtered DOM and switcher input medians of 4.7 / 6.9 ms for 100 / 1,000 entries. These loaded-host samples are functional checks. Compare isolated measurements before inferring regressions. See the Phase 12 pull request for editor samples and target-runner results.
+
+## Phase 13 candidate
+
+All eight gzip limits remain unchanged. Package notices live outside the WebView assets.
+
+| JS + CSS bytes | Phase 12 | RC1 | Limit |
+| --- | ---: | ---: | ---: |
+| Main | 83,797 | 83,800 | 85,000 |
+| Switcher | 76,298 | 76,298 | 80,000 |
+| Base | 97,637 | 97,639 | 98,500 |
+| Editor | 9,164 | 9,177 | 9,500 |
+| Automation | 3,138 | 3,139 | 3,500 |
+| Protection | 4,615 | 4,617 | 4,800 |
+| Guide | 1,812 | 1,812 | 2,000 |
+| Total | 116,366 | 116,384 | 117,500 |
+
+Only a single editable tile with handles prepares a transform layer. An alternating Chromium comparison on the same production page with 500 distinct placements, three samples per style, measured median open 264.4 → 224.4 ms, median of pointer p95 2.9 → 1.7 ms and frame p95 16.8 → 16.7 ms. Worst frame 33.3 → 16.8 ms. The separate final-build samples below show why these small samples cannot guarantee steady 60 FPS. One Chromium worker, three fresh runs per case, times in ms. Each p95 column reports the median of the three p95s.
+
+| Layout | Open median | Pointer p95 | Frame p95 | Worst frame |
+| --- | ---: | ---: | ---: | ---: |
+| 10 stacked | 89.4 | 2.3 | 16.7 | 16.8 |
+| 50 stacked | 99.1 | 1.4 | 16.7 | 16.8 |
+| 100 stacked | 90.2 | 1.3 | 16.8 | 33.3 |
+| 500 stacked | 156.0 | 1.8 | 16.8 | 16.8 |
+| 500 distinct | 260.3 | 4.5 | 16.8 | 49.9 |
+
+Linux x64 debug, one synthetic 63,228,441-byte archive round trip per revision. Encode took 20.35 → 21.77 s, parse and summarize 14.44 → 15.51 s and commit 2.70 → 2.72 s. Observed process high-water memory was about 323 MiB in both runs (sampled VmHWM before, process maximum RSS after). Per-entry encoding eliminates a second whole payload string. The complete in-memory test still holds input, fixture data and decoded records. Treat the timings as a possible cost and investigate near-limit memory on target systems. The main protection is limiting concurrent archive work and rejecting excessive lists early.
+
+One Linux WebKit debug smoke with other checks running took 3.252 s through navigation and exit, including 2.54 ms SQLite. Host 107.1 MiB and 0% sampled idle CPU, children 151.18 MiB. Optimized fresh profiles took 1.305 s after a direct Cargo build and 1.633 s after a Tauri CLI build to reach a migrated database. The endpoints differ. Isolated five-second worker tests measured zero CPU ticks for both zero and 1,000 idle rules. Checkpointing off/on used 0/1 ticks, 6,780 KiB RSS unchanged and zero bytes written. These short Linux checks cannot certify target startup, hardware graphics or sustained background stability.
