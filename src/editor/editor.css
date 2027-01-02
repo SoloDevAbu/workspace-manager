@@ -486,9 +486,13 @@
     padding: 6px;
   }
   .studio .layers h3,
-  .studio .layers > button,
   .studio footer span {
     display: none;
+  }
+  .studio .layers > button {
+    margin: 0;
+    padding: 3px;
+    font-size: 12px;
   }
   .studio .layers > div {
     display: flex;
@@ -510,13 +514,13 @@
   }
   .studio .surface {
     order: -1;
-    min-height: 300px;
+    min-height: min(43dvh, 300px);
   }
   .studio .inspector {
     overflow: visible;
   }
   .studio .layers {
-    min-height: 88px;
+    min-height: 106px;
   }
   .studio header > div:first-child span {
     display: none;

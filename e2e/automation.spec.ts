@@ -124,6 +124,9 @@ test("local schedules, event rules, blocked requests and launch consent", async 
   await page.evaluate(() => window.dispatchEvent(new Event("due")));
   await expect(page).toHaveTitle("Skipped");
   await click("Cancel");
+  await expect(
+    page.getByRole("button", { name: "Edit", exact: true }).first(),
+  ).toBeFocused();
   await click("Test");
   await click("Switch");
   await expect(page).toHaveTitle("test");

@@ -115,6 +115,11 @@ test("edit, relocate and review a development environment", async ({
   const click = (name: string | RegExp) =>
     page.getByRole("button", { name, exact: typeof name === "string" }).click();
   await click("Web development");
+  const resources = page.getByRole("button", { name: "Resources · 4" });
+  await resources.press("Enter");
+  await expect(page.getByLabel("Add Resource")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(resources).toBeFocused();
   await click("Resources · 4");
   await click(/Missing/);
   await click("Browse");

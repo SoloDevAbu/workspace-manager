@@ -57,6 +57,7 @@
 }
 .templates button:hover {
   border-color: var(--accent);
+  background: var(--wash);
 }
 .welcome details {
   border-top: 1px solid var(--line);

@@ -1,3 +1,4 @@
+import { showModal } from "./modal";
 import { createPortal } from "react-dom";
 import { useEffect, useState } from "react";
 import { MapView } from "./Displays";
@@ -227,9 +228,7 @@ export default function Protection({
     <dialog
       className="vault"
       aria-label="Workspace protection"
-      ref={(d) => {
-        if (d && !d.open) d.showModal();
-      }}
+      ref={showModal}
       onCancel={(e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -257,7 +256,9 @@ export default function Protection({
               apply.
             </p>
             <footer>
-              <button onClick={() => ask(undefined)}>Cancel</button>
+              <button autoFocus onClick={() => ask(undefined)}>
+                Cancel
+              </button>
               <button
                 className="primary"
                 onClick={() => {

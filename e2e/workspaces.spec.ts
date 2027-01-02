@@ -35,8 +35,15 @@ test("offline browser lifecycle and saved preferences", async ({
   await button("Studio").click();
   await expect(dialog).toContainText("Audio production");
   await page.keyboard.press("Escape");
-  await button("Actions for Studio").click();
+  await expect(button("Studio")).toBeFocused();
+  const trigger = button("Actions for Studio");
+  await trigger.click();
+  await expect(trigger).toHaveAttribute("aria-expanded", "true");
+  await trigger.click();
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  await trigger.click();
   await button("Edit").click();
+  await expect(dialog.getByLabel("Name", { exact: true })).toBeFocused();
   await expect(dialog.getByRole("button", { name: "Teal" })).toHaveAttribute(
     "aria-pressed",
     "true",
@@ -55,6 +62,7 @@ test("offline browser lifecycle and saved preferences", async ({
   await expect(page.getByRole("article")).toHaveCount(2);
   await page.getByRole("searchbox").fill("xyz");
   await button("Clear search").click();
+  await expect(page.getByRole("searchbox")).toBeFocused();
   await page.getByLabel("Sort by").selectOption("Name");
   await expect(page.getByRole("article").first()).toContainText("Music");
   await button("List").click();
@@ -83,7 +91,7 @@ test("keyboard and narrow layouts", async ({ page }) => {
   await page.getByRole("button", { name: "Create workspace" }).first().focus();
   await page.keyboard.press("Enter");
   const dialog = page.getByRole("dialog");
-  await dialog.getByLabel("Name", { exact: true }).focus();
+  await expect(dialog.getByLabel("Name", { exact: true })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("alert")).toBeVisible();
   await page.keyboard.type("Keyboard");

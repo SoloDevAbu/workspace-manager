@@ -104,7 +104,7 @@ function Quick() {
     <div
       className="palette"
       onKeyDown={(e) => {
-        if (e.key === "Escape" && !e.nativeEvent.isComposing) {
+        if (e.key === "Escape" && !e.repeat && !e.nativeEvent.isComposing) {
           e.preventDefault();
           run("dismiss");
         }
@@ -190,7 +190,9 @@ function Quick() {
                   {item ? (
                     <Badge item={item} />
                   ) : (
-                    <span className="badge">↗</span>
+                    <span className="badge Slate" aria-hidden="true">
+                      ↗
+                    </span>
                   )}
                   <b title={label}>{label}</b>
                   {id === item?.id && item.favorite && (
@@ -208,17 +210,19 @@ function Quick() {
           </div>
         )}
       </div>
-      <footer>
-        <span>
-          <kbd>↑</kbd> <kbd>↓</kbd> Navigate
-        </span>
-        <span>
-          <kbd>↵</kbd>{" "}
-          {rows[at]?.item && rows[at].id === rows[at].item.id
-            ? "Restore"
-            : "Select"}
-        </span>
-      </footer>
+      {!error && rows.length > 0 && (
+        <footer>
+          <span>
+            <kbd>↑</kbd> <kbd>↓</kbd> Navigate
+          </span>
+          <span>
+            <kbd>↵</kbd>{" "}
+            {rows[at]?.item && rows[at].id === rows[at].item.id
+              ? "Restore"
+              : "Select"}
+          </span>
+        </footer>
+      )}
     </div>
   );
 }

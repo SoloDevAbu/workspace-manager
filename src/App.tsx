@@ -74,7 +74,11 @@ export function App() {
         {failed ? (
           <>
             <p role="alert">Local storage unavailable</p>
+            <p>
+              Check available disk space and folder permissions, then try again.
+            </p>
             <button
+              className="primary"
               onClick={() => {
                 fail(false);
                 start();
@@ -171,7 +175,11 @@ function Shell({ initial }: { initial: State }) {
       ?.focus();
     const close = () => popup(undefined);
     function outside(e: Event) {
-      if (!menuRef.current?.contains(e.target as Node)) close();
+      if (
+        !menuRef.current?.contains(e.target as Node) &&
+        !trigger.current?.contains(e.target as Node)
+      )
+        close();
     }
     function key(e: KeyboardEvent) {
       const keys = ["ArrowDown", "ArrowUp", "Home", "End"];
@@ -309,12 +317,16 @@ function Shell({ initial }: { initial: State }) {
     }
   }
   const more = useCallback((item: Workspace, x: number, y: number) => {
-    popup({
-      top: trigger.current?.closest("main")?.scrollTop,
-      item,
-      x: Math.max(8, Math.min(x, innerWidth - 192)),
-      y: Math.max(8, Math.min(y, innerHeight - 226)),
-    });
+    popup((open) =>
+      open?.item.id === item.id
+        ? undefined
+        : {
+            top: trigger.current?.closest("main")?.scrollTop,
+            item,
+            x: Math.max(8, Math.min(x, innerWidth - 192)),
+            y: Math.max(8, Math.min(y, innerHeight - 226)),
+          },
+    );
   }, []);
   const [target, capture] = useState<Workspace | null>();
   const supported = ["Ready · Windows", "Ready · macOS"].includes(
@@ -496,7 +508,9 @@ function Shell({ initial }: { initial: State }) {
           {access && (
             <button
               className="quick-open"
-              title={shortcut || "Quick switcher"}
+              title={
+                shortcut ? "Quick switcher · " + shortcut : "Quick switcher"
+              }
               aria-label="Quick switcher"
               onClick={() =>
                 void quickAction("switch").catch(() =>
@@ -734,7 +748,17 @@ function Shell({ initial }: { initial: State }) {
                                 : "Group apps, files and windows to reopen them together."}
                         </p>
                         {query ? (
-                          <button onClick={() => search("")}>
+                          <button
+                            className="outline"
+                            onClick={() => {
+                              search("");
+                              main.current
+                                ?.querySelector<HTMLInputElement>(
+                                  ".search input",
+                                )
+                                ?.focus();
+                            }}
+                          >
                             Clear search
                           </button>
                         ) : favorites || recent ? (
@@ -798,6 +822,7 @@ function Shell({ initial }: { initial: State }) {
               disabled={busy}
               onClick={() => {
                 popup(undefined);
+                trigger.current?.focus();
                 capture(menu.item);
               }}
             >

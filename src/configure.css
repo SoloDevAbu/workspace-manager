@@ -7,6 +7,9 @@
   gap: 8px;
   min-width: 0;
 }
+.resources > header {
+  padding-bottom: 10px;
+}
 .resources header {
   border-bottom: 1px solid var(--line);
 }
@@ -23,12 +26,20 @@
 .resources small {
   display: block;
 }
-.resources button:disabled {
-  opacity: 0.4;
-  cursor: default;
+.resources .guidance button {
+  margin: 0 0 0 8px;
+  padding: 5px 9px;
+}
+.resources .guidance .delete-layout {
+  justify-self: start;
+  margin: 0;
 }
 .resources select {
   color: var(--accent);
+  border-radius: 7px;
+  padding: 7px;
+  background: var(--wash);
+  height: auto;
 }
 .resources footer {
   margin-top: 18px;
@@ -39,6 +50,15 @@
 }
 .resources [aria-expanded="true"] {
   color: var(--accent);
+}
+.workspace-info .tools {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.workspace-info form > section > strong {
+  display: inline-block;
+  margin: 0 10px 8px 0;
 }
 .workspace-info {
   width: min(590px, 94vw);

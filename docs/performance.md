@@ -295,3 +295,42 @@ Only a single editable tile with handles prepares a transform layer. An alternat
 Linux x64 debug, one synthetic 63,228,441-byte archive round trip per revision. Encode took 20.35 → 21.77 s, parse and summarize 14.44 → 15.51 s and commit 2.70 → 2.72 s. Observed process high-water memory was about 323 MiB in both runs (sampled VmHWM before, process maximum RSS after). Per-entry encoding eliminates a second whole payload string. The complete in-memory test still holds input, fixture data and decoded records. Treat the timings as a possible cost and investigate near-limit memory on target systems. The main protection is limiting concurrent archive work and rejecting excessive lists early.
 
 One Linux WebKit debug smoke with other checks running took 3.252 s through navigation and exit, including 2.54 ms SQLite. Host 107.1 MiB and 0% sampled idle CPU, children 151.18 MiB. Optimized fresh profiles took 1.305 s after a direct Cargo build and 1.633 s after a Tauri CLI build to reach a migrated database. The endpoints differ. Isolated five-second worker tests measured zero CPU ticks for both zero and 1,000 idle rules. Checkpointing off/on used 0/1 ticks, 6,780 KiB RSS unchanged and zero bytes written. These short Linux checks cannot certify target startup, hardware graphics or sustained background stability.
+
+## Phase 13.1 UI refinement
+
+Linux, Node 24.22.3 and a production Vite build. Gzipped JS and CSS, including shared imports for each entry. Main and quick overlap with base. The same manifests, loading boundaries, dependencies and eight guards remain in place.
+
+| Group | Phase 13 | Phase 13.1 | Limit |
+| --- | ---: | ---: | ---: |
+| Main | 83,800 | 84,151 | 85,000 |
+| Quick | 76,298 | 76,370 | 80,000 |
+| Base | 97,639 | 98,226 | 98,500 |
+| Editor | 9,177 | 9,238 | 9,500 |
+| Automation | 3,139 | 3,251 | 3,500 |
+| Protection | 4,617 | 4,669 | 4,800 |
+| Guide | 1,812 | 1,820 | 2,000 |
+| Total | 116,384 | 117,204 | 117,500 |
+
+The changes add 351 bytes to main and 820 bytes overall. Base has 274 bytes left, protection 131 and total 296. Recheck all three before adding shared UI.
+
+### Interactive measurements
+
+Chromium 156 on Linux, one worker, synthetic production pages. Timings and WebKit smoke below were collected before the compact font adjustment. The size table includes that CSS adjustment. The ordinary editor run passed 12 stacked and three distinct samples. Frame p95 varied from 16.7 to 66.7 ms with a worst frame of 116.7 ms. To check the difference from the previous host, another run alternated builds of `21c9244` and Phase 13.1 on this machine with the same fixtures and reversed the order in round two. Three samples per build and size. Each cell shows Phase 13 → Phase 13.1 in ms, with the median opening time, medians of the per-run p95s and the single slowest frame.
+
+| Windows | Open | Pointer p95 | Frame p95 | Worst frame |
+| --- | ---: | ---: | ---: | ---: |
+| 10 stacked | 176.8 → 149.5 | 6.9 → 2.3 | 16.8 → 16.7 | 66.8 → 16.8 |
+| 50 stacked | 181.2 → 204.0 | 3.9 → 5.8 | 16.8 → 33.3 | 16.8 → 50.0 |
+| 100 stacked | 253.1 → 259.5 | 4.4 → 6.2 | 16.8 → 33.3 | 33.4 → 33.4 |
+| 500 stacked | 245.0 → 263.2 | 4.4 → 3.9 | 16.8 → 16.8 | 50.0 → 100.0 |
+| 500 distinct | 662.7 → 640.1 | 4.6 → 7.1 | 16.7 → 33.4 | 50.0 → 50.1 |
+
+All 30 alternating cases passed. The 500 distinct median JS heap after GC was 7,571 → 7,572 KiB open and 6,531 → 6,533 KiB after closing. Both builds had substantial latency variation. Every run had a median frame interval of 16.7 ms. The slower tail in three workloads warrants checking on real GPUs. The pointer path, snapping and scene transforms are unchanged.
+
+A further probe used three alternating pairs of 200 pointer events each, moving back and forth across the same 500 distinct rectangles. Chromium DevTools Performance counters with thread ticks recorded 200 style recalculations and zero layout passes per run on both versions. Median aggregate style time was 205 → 185 ms per 200 events. Pointer p95 medians were 4.1 → 3.5 ms, frame p95 33.3 → 33.3 ms. The slowest frame was 83.4 → 233.4 ms, while the longest updated pointer sample was 11.7 ms. This test found no additional layout work and cannot rule out compositor stalls. Retain the short tests and recheck frame pacing on actual devices.
+
+### Library, switcher and WebKit
+
+The same alternating build setup ran three isolated trials per size with identical searches. With 1,000 synthetic records the median time to 48 dashboard cards was 672.8 → 432.5 ms and input to a filtered DOM took 21.6 → 12.3 ms. In the switcher, medians of 20-query run medians were 3.9 → 3.7 ms for 100 records and 4.7 → 3.2 ms for 1,000. A 164.2 ms maximum in the ordinary two-worker run did not recur in these trials. The largest isolated 1,000-record input took 16.2 → 14.9 ms. These measurements exclude the OS shortcut and native window opening. Sample counts and host variability limit comparisons.
+
+One Linux x64 debug WebKit smoke under Xvfb took 2.633 s through navigation and exit. Fresh/reopen cumulative window readiness was 405/181 ms and health entry 1,487/1,165 ms. SQLite took 3.70/0.37 ms, record reads 0.73/0.61 ms and React 462/287 ms. Short idle sample of 108.4 MiB host RSS, 151.31 MiB child RSS and 0.7% host CPU. The earlier Phase 13 single run measured 107.1 and 151.18 MiB and 0% CPU with other checks running. Keep the longer tray checks and native WebView measurements separate.

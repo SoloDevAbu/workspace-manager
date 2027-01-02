@@ -200,6 +200,9 @@ test("version preview, stale confirmation, export and import decisions", async (
   await click("Preview");
   await expect(page.getByText(/Window 2/)).toBeVisible();
   await click("Restore version");
+  await expect(
+    page.getByRole("button", { name: "Cancel", exact: true }),
+  ).toBeFocused();
   await click("Confirm");
   await expect(page.getByRole("alert")).toContainText("Configuration changed");
   await click("Back to history");

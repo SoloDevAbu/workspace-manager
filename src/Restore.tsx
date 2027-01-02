@@ -108,7 +108,7 @@ export function Restore({
           }}
         >
           <h2>{undo ? "Undo Last Switch" : item.name}</h2>
-          <p role="status">
+          <p role={error ? "alert" : "status"}>
             {error ||
               (undo && !stopping
                 ? result

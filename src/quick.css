@@ -85,6 +85,10 @@
   fill: #f7bb4a;
   color: light-dark(#a9690b, #f7bb4a);
 }
+.palette button:hover {
+  background: var(--wash);
+  color: var(--accent);
+}
 .palette footer {
   background: var(--side);
   margin: 0;

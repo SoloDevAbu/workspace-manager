@@ -1,3 +1,4 @@
+import { showModal } from "./modal";
 import { useState } from "react";
 import { AppWindow, Folder, BookOpen, CodeXml, Layers3, Search } from "./icons";
 import {
@@ -27,11 +28,14 @@ export function Resources({
     [error, warn] = useState(""),
     [busy, wait] = useState(false),
     [index, edit] = useState(-1);
-  async function task(f: () => Promise<void>) {
+  async function task(f: () => Promise<void | Entry[]>) {
+    if (busy) return;
     wait(true);
     warn("");
     try {
-      await f();
+      // Mount the modal together with enabled controls so it can receive focus.
+      const loaded = await f();
+      if (loaded) set(loaded);
     } catch (e) {
       warn(typeof e === "string" ? e : "Resources unavailable");
     } finally {
@@ -86,15 +90,18 @@ export function Resources({
     <>
       <button
         type="button"
-        className="switch"
-        disabled={busy}
+        className="outline"
+        aria-disabled={busy}
         onClick={() =>
           task(async () => {
             const [items, missing] = item.resources
               ? await getResources(item.id)
               : [[], [] as number[]];
             edit(-1);
-            set(items.map((v, i) => ({ ...v, missing: missing.includes(i) })));
+            return items.map((v, i) => ({
+              ...v,
+              missing: missing.includes(i),
+            }));
           })
         }
       >
@@ -105,9 +112,7 @@ export function Resources({
         <dialog
           className="resources"
           aria-label="Launch sequence"
-          ref={(d) => {
-            if (d && !d.open) d.showModal();
-          }}
+          ref={showModal}
           onCancel={(e) => {
             e.preventDefault();
             e.stopPropagation();
@@ -261,6 +266,7 @@ export function Resources({
                       {check("skip", "Skip if unavailable")}
                       <button
                         type="button"
+                        className="delete-layout"
                         onClick={() => {
                           set(rows.filter((a) => a !== v));
                           edit(-1);

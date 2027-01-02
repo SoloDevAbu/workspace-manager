@@ -189,3 +189,9 @@ bash scripts/cloud-smoke.sh --candidate
 ```
 
 The optimized smoke uses a disposable profile. It checks notice copies, runs with the debug flag, waits for a fresh migrated database with no workspaces, verifies integrity and checks the app stays alive without creating a smoke fixture. This is an initialization check. The debug WebView test separately exercises interaction, restart and navigation.
+
+## Phase 13.1 interface checks
+
+Run the existing Playwright suite against a production build. For a focused pass, use `pnpm e2e --grep-invert 'Editor benchmark'` and sample the editor separately on an idle host. The two library tests check the grid at 400, 641, 768, 821, 1040 and 1920 CSS pixels with reduced motion. At 1040 the six fixture names must fit. At 400 the status must fit beside branding and both header actions must share a row.
+
+Check keyboard entry, Escape and return focus in workspace details, capture, launch sequence and automation. Check that switching to the history confirmation focuses Cancel. Clear an empty search, toggle a card menu twice and recover from an empty quick search. Try the editor's layer selection at 400 × 520 and keep editing after opening the discard prompt. See the [review with synthetic screenshots](audit-13.1.md). Platform-native dialogs, keyboard registration, accessibility tools and compositor behavior need a separate target run.

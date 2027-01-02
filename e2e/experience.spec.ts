@@ -177,7 +177,7 @@ for (const theme of ["Light", "Dark"]) {
       await expect(button("Actions for Research")).toBeFocused();
       await button("All Workspaces").click();
       await button("Grid").click();
-      for (const width of [400, 768, 1040, 1920]) {
+      for (const width of [400, 641, 768, 821, 1040, 1920]) {
         await page.setViewportSize({ width, height: 750 });
         await expect(page.locator(".Grid article")).toHaveCount(6);
         const boxes = await page
@@ -193,8 +193,28 @@ for (const theme of ["Light", "Dark"]) {
             .locator("main")
             .evaluate((e) => e.scrollWidth - e.clientWidth),
         ).toBe(0);
-        if (width === 400) await shot("narrow");
+        if (width === 400) {
+          const top = await page.locator("aside").boundingBox();
+          expect(top!.height).toBeLessThan(100);
+          const row = await page
+            .locator("main > header button")
+            .evaluateAll((nodes) =>
+              nodes.map((n) => n.getBoundingClientRect().y),
+            );
+          expect(row).toHaveLength(2);
+          expect(Math.abs(row[0] - row[1])).toBeLessThan(4);
+          await shot("narrow");
+        }
         if (width === 1040) {
+          // The footer action must not reserve space in the name column.
+          const clipped = await page
+            .locator(".Grid .title")
+            .evaluateAll((nodes) =>
+              nodes
+                .filter((n) => n.scrollWidth > n.clientWidth + 1)
+                .map((n) => n.textContent),
+            );
+          expect(clipped).toEqual([]);
           expect(boxes[0].top).toEqual(boxes[1].top);
           expect(boxes[0].width).toBeCloseTo(boxes[1].width, 0);
         }

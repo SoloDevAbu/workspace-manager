@@ -114,6 +114,7 @@ dialog {
   box-shadow: 0 12px 50px #15132c26;
 }
 .menu {
+  border-radius: 10px;
   position: fixed;
   z-index: 3;
   padding: 5px;
@@ -133,6 +134,7 @@ dialog {
   width: min(460px, 94vw);
   max-height: 94dvh;
   padding: 22px;
+  scroll-padding: 12px;
   overflow-wrap: anywhere;
 }
 dialog::backdrop {
@@ -193,8 +195,9 @@ fieldset button {
     0 0 0 2px var(--bg),
     0 0 0 4px var(--tone);
 }
-input {
-  accent-color: var(--accent);
+input[aria-invalid="true"],
+textarea[aria-invalid="true"] {
+  border-color: light-dark(#b02538, #ff8699);
 }
 .description {
   white-space: pre-wrap;
@@ -226,16 +229,25 @@ dialog.restore {
   font-size: 14px;
   font-weight: 400;
 }
-.restore p,
+.restore p {
+  margin: 10px 0;
+}
 .restore footer {
-  margin: 12px 0;
+  margin-top: 18px;
 }
 .restore .guidance {
+  background: var(--side);
+  border-radius: 8px;
+  padding: 6px 12px;
   max-height: 46vh;
   overflow: auto;
 }
-.restore footer {
-  margin-bottom: 0;
+.restore .guidance p {
+  margin: 0;
+  padding: 6px 0;
+}
+.restore .guidance p + p {
+  border-top: 1px solid var(--line);
 }
 .keys {
   display: flex;
@@ -315,11 +327,10 @@ kbd {
   margin-bottom: 14px;
   white-space: nowrap;
   padding: 8px;
+  flex-wrap: wrap;
 }
 .quick-open kbd {
   font-size: 10px;
-  overflow: hidden;
-  text-overflow: ellipsis;
   padding: 2px;
 }
 nav [title="Running Apps"],
@@ -353,9 +364,7 @@ aside small:before,
 main > header {
   justify-content: start;
 }
-main > header h1 {
-  margin-right: auto;
-}
+
 .outline,
 .launch > .primary {
   color: var(--ink);
@@ -392,8 +401,8 @@ article {
   align-items: center;
   grid-template-columns: auto minmax(0, 1fr) auto;
   position: relative;
-  gap: 12px 10px;
-  padding: 15px;
+  gap: 12px 7px;
+  padding: 13px;
   transition: border-color 0.14s;
 }
 article:hover {
@@ -468,9 +477,16 @@ article[data-active="Partial"] .active:before {
 .title:hover {
   background: none;
 }
+.title:focus-visible {
+  outline: none;
+}
+.title:focus-visible:after {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .mini {
   grid-column: 1/-1;
-  height: 126px;
+  height: 118px;
   border-radius: 8px;
   display: grid;
   place-items: center;
@@ -500,10 +516,36 @@ article[data-active="Partial"] .active:before {
 .mini svg:not(:empty) + small {
   display: none;
 }
+.List .summary {
+  display: contents;
+}
+.Grid .summary {
+  grid-row: 3;
+  grid-column: 1/-1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  align-self: end;
+}
+.Grid article {
+  container-type: inline-size;
+  align-content: space-between;
+  grid-template-rows: auto 1fr auto;
+}
+
+@container (max-width: 235px) {
+  .Grid .title {
+    font-size: 14px;
+  }
+  .Grid .badge {
+    width: 30px;
+    height: 30px;
+  }
+}
 .meta {
-  grid-column: 1/3;
   font-size: 12px;
-  line-height: 1.6;
+  line-height: 1.5;
   color: var(--ink);
   font-weight: 500;
 }
@@ -516,7 +558,7 @@ article[data-active="Partial"] .active:before {
   justify-self: end;
 }
 .launch > .primary {
-  padding: 6px 10px;
+  padding: 6px 7px;
   font-size: 13px;
   gap: 5px;
 }
@@ -565,13 +607,12 @@ article[data-active="Partial"] .active:before {
   margin: 10px 0;
 }
 .options input:not([type="checkbox"]) {
-  margin-left: 6px;
+  display: block;
+  width: 100%;
+  margin: 6px 0;
 }
 .options .keys select {
   height: auto;
-}
-.menu {
-  border-radius: 10px;
 }
 .menu button:last-child {
   border-top: 1px solid var(--line);
@@ -630,6 +671,16 @@ button:active:not(:disabled) {
     gap: 0 !important;
   }
 }
+@media (max-width: 720px), (min-width: 821px) and (max-width: 940px) {
+  main > header h1:has(+ button + button),
+  .running h1 {
+    flex-basis: 100%;
+  }
+  main > header > button:has(+ button),
+  .running > header > button:has(+ button) {
+    margin-right: auto;
+  }
+}
 @media (max-width: 640px) {
   #root {
     flex-direction: column;
@@ -653,6 +704,7 @@ button:active:not(:disabled) {
     height: 25px;
   }
   aside small {
+    grid-area: 1/2;
     margin: 0;
     padding: 0;
     border: 0;
@@ -664,6 +716,9 @@ button:active:not(:disabled) {
     margin-top: 8px;
     justify-content: space-between;
     gap: 1px;
+  }
+  .capture header strong {
+    flex-basis: 100%;
   }
   .session {
     display: contents;
@@ -711,14 +766,21 @@ button:active:not(:disabled) {
   dialog {
     padding: 16px;
   }
+
   .primary,
   .outline {
     font-size: 13px;
     padding: 8px 10px;
   }
 }
+@media (max-width: 425px) {
+  main > header:has(button + button) svg {
+    display: none;
+  }
+}
 main header,
-.capture header {
+.capture header,
+footer {
   flex-wrap: wrap;
 }
 main h1,

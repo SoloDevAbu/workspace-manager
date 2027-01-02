@@ -1,5 +1,6 @@
+import { showModal } from "./modal";
 import { Displays } from "./Displays";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { count } from "./model";
 import { Results, rect, rows } from "./RunningApps";
 
@@ -21,7 +22,6 @@ export function Capture({
   item: Workspace | null;
   finish: Finish;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
   const [scan, setScan] = useState<Awaited<ReturnType<typeof beginCapture>>>();
   const [chosen, set] = useState(new Set<object>());
   const [name, rename] = useState("");
@@ -29,11 +29,6 @@ export function Capture({
   const [error, warn] = useState("");
   const [busy, lock] = useState(false);
   const [version, retry] = useState(0);
-  useEffect(() => {
-    const el = ref.current!;
-    el.showModal();
-    return () => el.close();
-  }, []);
   useEffect(() => {
     let active = true;
     let expiry: ReturnType<typeof setTimeout> | undefined;
@@ -88,7 +83,7 @@ export function Capture({
   };
   return (
     <dialog
-      ref={ref}
+      ref={showModal}
       className="running capture"
       aria-label="Capture current desktop"
       onCancel={(e) => {
@@ -159,11 +154,11 @@ export function Capture({
               disabled={
                 busy || !selection.length || (review && !item && !name.trim())
               }
-              onClick={() => {
+              onClick={(e) => {
                 if (review) void save();
                 else {
                   show(true);
-                  ref.current?.scrollTo(0, 0);
+                  e.currentTarget.closest("dialog")?.scrollTo(0, 0);
                 }
               }}
             >
@@ -260,6 +255,7 @@ export function Saved({ item, finish }: { item: Workspace; finish: Finish }) {
           )}
           <button
             type="button"
+            className="outline"
             onClick={() =>
               void import("./editor/Editor").then(
                 (m) => edit(() => m.default),
