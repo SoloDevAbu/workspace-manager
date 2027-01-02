@@ -13,7 +13,7 @@ export function Safeguards({
   const [open, set] = useState(!!prompt);
   return (
     <>
-      <button type="button" onClick={() => set(true)}>
+      <button type="button" className="outline" onClick={() => set(true)}>
         {id ? "History & export" : "Recovery & backups"}
       </button>
       {open && (

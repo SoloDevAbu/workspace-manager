@@ -8,9 +8,7 @@ import { Badge } from "./Badge";
 import type { Modal } from "./WorkspaceDialog";
 
 const date = new Intl.DateTimeFormat(undefined, {
-  month: "short",
-  day: "numeric",
-  year: "numeric",
+  dateStyle: "short",
 });
 type Props = {
   w: Workspace;
@@ -58,7 +56,7 @@ export const WorkspaceCard = memo(function WorkspaceCard({
         {status ? (
           <small className="active">{status}</small>
         ) : (
-          w.description && <p>{w.description}</p>
+          w.description && <p title={w.description}>{w.description}</p>
         )}
       </div>
       {grid && w.layout && (
@@ -67,30 +65,33 @@ export const WorkspaceCard = memo(function WorkspaceCard({
           <small>Preview unavailable</small>
         </div>
       )}
-      <small className="meta">
-        {w.resources ? count(w.resources, "resource") + " · " : null}
-        {w.layout ? (
-          <>
-            {count(w.layout.apps, "app")} · {count(w.layout.windows, "window")}
-            <span title={new Date(w.layout.captured).toLocaleString()}>
-              Captured {date.format(w.layout.captured)}
-            </span>
-          </>
-        ) : (
-          <>
-            No saved layout
-            <span>
-              {sort === "Created" ? "Created" : "Edited"}{" "}
-              {date.format(sort === "Created" ? w.created : w.modified)}
-            </span>
-          </>
+      <div className="summary">
+        <small className="meta">
+          {w.resources ? count(w.resources, "resource") + " · " : null}
+          {w.layout ? (
+            <>
+              {count(w.layout.apps, "app")} ·{" "}
+              {count(w.layout.windows, "window")}
+              <span title={new Date(w.layout.captured).toLocaleString()}>
+                Captured {date.format(w.layout.captured)}
+              </span>
+            </>
+          ) : (
+            <>
+              No saved layout
+              <span>
+                {sort === "Created" ? "Created" : "Edited"}{" "}
+                {date.format(sort === "Created" ? w.created : w.modified)}
+              </span>
+            </>
+          )}
+        </small>
+        {(w.layout || !!w.resources) && (
+          <div className="launch">
+            <Restore item={w} />
+          </div>
         )}
-      </small>
-      {(w.layout || !!w.resources) && (
-        <div className="launch">
-          <Restore item={w} />
-        </div>
-      )}
+      </div>
       <div className="actions">
         <button
           disabled={busy}

@@ -1,3 +1,4 @@
+import { showModal } from "./modal";
 import { useState, useEffect, useRef } from "react";
 import { Plus } from "./icons";
 import { Badge } from "./Badge";
@@ -265,9 +266,7 @@ function Rules({ items }: { items: Workspace[] }) {
       {draft && s && (
         <dialog
           aria-label="Rule"
-          ref={(d) => {
-            if (d && !d.open) d.showModal();
-          }}
+          ref={showModal}
           onCancel={(e) => (busy ? e.preventDefault() : edit(undefined))}
         >
           <form
@@ -388,6 +387,7 @@ function Rules({ items }: { items: Workspace[] }) {
               {draft.id && (
                 <button
                   type="button"
+                  className="remove"
                   disabled={busy}
                   onClick={() =>
                     draft.id && change({ kind: "Remove", id: draft.id })

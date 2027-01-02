@@ -4,13 +4,13 @@ Workspace Manager is a local-first desktop app for Windows x64 and Apple Silicon
 
 The [unpublished candidate checklist](docs/release-candidate.md) covers runtime requirements, verification and outstanding release blockers.
 
-On first launch, choose an editable starter, capture a layout or skip the guide. Reopen it under **Settings → Getting started**. See the [visual walkthrough](docs/phase-12.md).
+On first launch, choose an editable starter, capture a layout or skip the guide. Reopen it under **Settings → Getting started**. See the [visual walkthrough](docs/phase-12.md) and [interface refinements](docs/audit-13.1.md).
 
 Manage local workspace records from All Workspaces. Create a workspace, choose its icon and color, and give it an optional description. Click a card to see details, use the star to toggle a favorite, or open the actions menu to edit, duplicate or delete. Keyboard users can tab to actions and use Enter and Escape.
 
 Press Ctrl+F or ⌘F to search names and descriptions. Favorites shows starred workspaces. Recent shows recent desktop activations in order. Sort by name (natural ascending), creation or modification (newest first). Settings remembers theme, layout and sorting. The native app uses SQLite offline. Browser preview keeps its own local test records. Browser preview cannot restore desktop windows.
 
-![Light dashboard with synthetic saved layouts](docs/screenshots/phase12/after-grid-Light.png)
+![Light dashboard with synthetic saved layouts](docs/screenshots/phase13.1/grid.png)
 
 ## Running Apps
 

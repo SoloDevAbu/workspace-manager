@@ -212,6 +212,7 @@ test("pointer and keyboard changes, undo, preview, reset and discard", async ({
   await expect(modal.getByText(/Read-only/)).toBeVisible();
   await button(page, "Cancel").click();
   await button(page, "Keep editing").click();
+  await expect(modal.locator(".board")).toBeFocused();
   await page.keyboard.press("Escape");
   await button(page, "Discard changes").click();
   await expect(modal).toHaveCount(0);
@@ -263,6 +264,9 @@ test("failed submission preserves draft for save as new", async ({ page }) => {
   await button(page, "Save as new workspace").click();
   const input = editor(page).getByLabel("Workspace name");
   await input.fill("Stale");
+  await input.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+  await input.dispatchEvent("keydown", { key: "Enter", repeat: true });
+  expect(await page.evaluate(() => Reflect.get(window, "saves"))).toEqual([]);
   await button(page, "Save copy").click();
   await expect(editor(page).getByRole("alert")).toContainText("Layout changed");
   await input.fill("Second desk");
@@ -281,6 +285,13 @@ test("stacked layers stay selectable and desktop actions respect a dirty draft",
   await ready(page);
   const modal = editor(page);
   await expect(modal.locator(".layers [data-id]")).toHaveCount(50);
+  const previousSize = page.viewportSize()!;
+  await page.setViewportSize({ width: 400, height: 520 });
+  await expect(button(page, "Select all editable")).toBeInViewport();
+  await button(page, "Select all editable").click();
+  await expect(modal.getByText(/\d+ selected/)).toBeAttached();
+  await page.setViewportSize(previousSize);
+  await modal.locator("[data-id=w0]").click();
   await expect(modal.locator(".tile")).toHaveCount(7);
   const promoted = () =>
     modal

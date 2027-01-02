@@ -102,6 +102,7 @@ export default function Editor({ layout, item, finish, close }: Props) {
   const focus = () =>
     modal.current?.querySelector<HTMLElement>(".board")?.focus();
   function clear() {
+    if (discard || copy !== undefined) requestAnimationFrame(focus);
     preview(undefined);
     warn("");
     ask(false);
@@ -517,7 +518,13 @@ export default function Editor({ layout, item, finish, close }: Props) {
                   maxLength={80}
                   onChange={(e) => name(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" && copy?.trim()) void save();
+                    if (
+                      e.key === "Enter" &&
+                      !e.nativeEvent.isComposing &&
+                      !e.repeat &&
+                      copy?.trim()
+                    )
+                      void save();
                   }}
                 />
                 {error && <p role="alert">{error}</p>}

@@ -63,6 +63,13 @@ for (const size of [100, 1000]) {
       );
       if (process.env.QUICK_SCREENSHOT && size === 100)
         await page.screenshot({ path: "docs/screenshots/phase12/quick.png" });
+      await input.fill("absent-workspace");
+      await expect(
+        page.getByText("No matching workspaces or commands"),
+      ).toBeVisible();
+      await expect(page.locator("footer")).toBeHidden();
+      await input.fill("");
+      await expect(page.locator("footer")).toBeVisible();
       const wrap = await page.evaluate(async () => {
         const start = performance.now();
         document
@@ -96,6 +103,8 @@ for (const size of [100, 1000]) {
       await input.press("Enter");
       await expect(page).toHaveTitle("w0");
       await page.evaluate(() => window.dispatchEvent(new Event("reopen")));
+      await input.dispatchEvent("keydown", { key: "Escape", repeat: true });
+      await expect(page).toHaveTitle("w0");
       await input.press("Escape");
       await expect(page).toHaveTitle("dismiss");
       const samples = await page.evaluate(async (n) => {

@@ -63,6 +63,13 @@ dialog.vault {
 .vault input[type="search"] {
   width: 100%;
 }
-.vault [role="status"]:empty {
-  margin: 0;
+.vault > p:not(:empty) {
+  position: sticky;
+  bottom: 0;
+  padding: 8px 0;
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+}
+.vault {
+  scroll-padding-bottom: 60px;
 }

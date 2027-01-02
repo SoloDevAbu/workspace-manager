@@ -17,4 +17,5 @@
 - Phase 11.1: Comprehensive technical audit
 - Phase 12: UI/UX refinement and onboarding
 - Phase 13: Production hardening and release candidate
+- [Phase 13.1: Dedicated UI/UX audit and refinement](audit-13.1.md)
 - Phase 14: First production release

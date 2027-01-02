@@ -168,7 +168,15 @@ select {
 }
 ::placeholder {
   color: var(--muted);
-  opacity: 0.92;
+  opacity: 1;
+}
+input[type="checkbox"] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  vertical-align: middle;
+  cursor: pointer;
 }
 button[hidden] {
   display: none;

@@ -27,6 +27,14 @@
   flex: 1 1 210px;
   overflow-wrap: anywhere;
 }
+@media (max-width: 640px) {
+  .rule section {
+    flex-basis: calc(100% - 50px);
+  }
+  .rule {
+    justify-content: flex-end;
+  }
+}
 .rule p {
   margin: 2px 0;
   font-size: 13px;
@@ -49,10 +57,14 @@
   border: 1px solid var(--line);
   background: var(--side);
 }
+.rules .remove {
+  margin-right: auto;
+  color: light-dark(#b02538, #ff8699);
+}
 .rules fieldset button {
   padding: 8px 0;
-  margin: 0;
-  width: 14%;
+  width: calc(100% / 7 - 2px);
+  margin: 0 1px;
 }
 .offer {
   position: fixed;

@@ -300,6 +300,9 @@ test("capture selection, review, cancel, update and remove a synthetic layout", 
   await click("Review");
   await expect(page.getByText(/Project overview/)).toBeVisible();
   await page.keyboard.press("Escape");
+  await expect(
+    page.getByRole("button", { name: "Capture current desktop" }),
+  ).toBeFocused();
   await expect
     .poll(events)
     .toContainEqual(["cancel_capture", { token: "token" }]);

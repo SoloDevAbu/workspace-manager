@@ -1,9 +1,10 @@
+import { showModal } from "./modal";
 import { Safeguards } from "./Safeguards";
 import { Resources } from "./Resources";
 import { Restore } from "./Restore";
 import { nativeDesktop } from "./native";
 import { Saved } from "./Capture";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { Check, X } from "./icons";
 import {
   blank,
@@ -48,20 +49,14 @@ export function WorkspaceDialog({
         }
       : (modal.mode === "Create" && modal.draft) || blank,
   );
-  const ref = useRef<HTMLDialogElement>(null);
   const [attempt, setAttempt] = useState(false);
-  useEffect(() => {
-    const el = ref.current!;
-    el.showModal();
-    return () => el.close();
-  }, []);
   const issue = validate(data, items, w?.id);
   const details = mode === "Details",
     remove = mode === "Delete";
   return (
     <dialog
       className={details ? "workspace-info" : "workspace-form"}
-      ref={ref}
+      ref={showModal}
       onCancel={(e) => {
         e.preventDefault();
         if (!busy) close();
@@ -76,8 +71,8 @@ export function WorkspaceDialog({
           if (remove && w) return submit({ kind: "delete", id: w.id });
           if (issue) {
             setAttempt(true);
-            ref.current
-              ?.querySelector<HTMLElement>(
+            e.currentTarget
+              .querySelector<HTMLElement>(
                 issue.field === "description" ? "textarea" : "input",
               )
               ?.focus();
@@ -112,10 +107,10 @@ export function WorkspaceDialog({
             </p>
 
             {nativeDesktop() && (
-              <>
-                <Safeguards items={items} id={w.id} />
+              <div className="tools">
                 <Resources item={w} finish={(item) => finish(item, true)} />
-              </>
+                <Safeguards items={items} id={w.id} />
+              </div>
             )}
             {!w.layout && <Restore item={w} />}
             {w.layout && <Saved item={w} finish={finish} />}
@@ -123,14 +118,15 @@ export function WorkspaceDialog({
           </>
         ) : remove ? (
           <p>
-            Delete <strong>{w?.name}</strong>? This cannot be undone.
+            Delete <strong>{w?.name}</strong> and its saved history? This cannot
+            be undone.
           </p>
         ) : (
           <>
             <label>
               Name
               <input
-                autoFocus
+                data-initial
                 aria-invalid={attempt && issue?.field === "name"}
                 aria-describedby={
                   attempt && issue?.field === "name" ? "issue" : undefined
