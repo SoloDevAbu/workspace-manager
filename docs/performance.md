@@ -302,20 +302,20 @@ Linux, Node 24.22.3 and a production Vite build. Gzipped JS and CSS, including s
 
 | Group | Phase 13 | Phase 13.1 | Limit |
 | --- | ---: | ---: | ---: |
-| Main | 83,800 | 84,094 | 85,000 |
+| Main | 83,800 | 84,151 | 85,000 |
 | Quick | 76,298 | 76,370 | 80,000 |
-| Base | 97,639 | 98,171 | 98,500 |
+| Base | 97,639 | 98,226 | 98,500 |
 | Editor | 9,177 | 9,238 | 9,500 |
 | Automation | 3,139 | 3,251 | 3,500 |
-| Protection | 4,617 | 4,668 | 4,800 |
+| Protection | 4,617 | 4,669 | 4,800 |
 | Guide | 1,812 | 1,820 | 2,000 |
-| Total | 116,384 | 117,148 | 117,500 |
+| Total | 116,384 | 117,204 | 117,500 |
 
-The changes add 294 bytes to main and 764 bytes overall. Base has 329 bytes left, protection 132 and total 352. Recheck all three before adding shared UI.
+The changes add 351 bytes to main and 820 bytes overall. Base has 274 bytes left, protection 131 and total 296. Recheck all three before adding shared UI.
 
 ### Interactive measurements
 
-Chromium 156 on Linux, one worker, synthetic production pages. The ordinary editor run passed 12 stacked and three distinct samples. Frame p95 varied from 16.7 to 66.7 ms with a worst frame of 116.7 ms. To check the difference from the previous host, another run alternated builds of `21c9244` and Phase 13.1 on this machine with the same fixtures and reversed the order in round two. Three samples per build and size. Each cell shows Phase 13 → Phase 13.1 in ms, with the median opening time, medians of the per-run p95s and the single slowest frame.
+Chromium 156 on Linux, one worker, synthetic production pages. Timings and WebKit smoke below were collected before the compact font adjustment. The size table includes that CSS adjustment. The ordinary editor run passed 12 stacked and three distinct samples. Frame p95 varied from 16.7 to 66.7 ms with a worst frame of 116.7 ms. To check the difference from the previous host, another run alternated builds of `21c9244` and Phase 13.1 on this machine with the same fixtures and reversed the order in round two. Three samples per build and size. Each cell shows Phase 13 → Phase 13.1 in ms, with the median opening time, medians of the per-run p95s and the single slowest frame.
 
 | Windows | Open | Pointer p95 | Frame p95 | Worst frame |
 | --- | ---: | ---: | ---: | ---: |

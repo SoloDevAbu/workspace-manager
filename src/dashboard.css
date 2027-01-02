@@ -529,10 +529,20 @@ article[data-active="Partial"] .active:before {
   align-self: end;
 }
 .Grid article {
+  container-type: inline-size;
   align-content: space-between;
   grid-template-rows: auto 1fr auto;
 }
 
+@container (max-width: 235px) {
+  .Grid .title {
+    font-size: 14px;
+  }
+  .Grid .badge {
+    width: 30px;
+    height: 30px;
+  }
+}
 .meta {
   font-size: 12px;
   line-height: 1.5;
@@ -761,6 +771,11 @@ button:active:not(:disabled) {
   .outline {
     font-size: 13px;
     padding: 8px 10px;
+  }
+}
+@media (max-width: 425px) {
+  main > header:has(button + button) svg {
+    display: none;
   }
 }
 main header,
